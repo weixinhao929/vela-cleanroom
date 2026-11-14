@@ -1,0 +1,367 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  # 仅供手动触发 release-verify 与 e2e（这两个 job 以 if 门控，push/PR 不会跑）
+  workflow_dispatch:
+  # E-9：nightly 定时触发（UTC 20:00 ≈ 北京时间次日 04:00）——e2e 仍保持
+  # 手动起步能力，但每晚自动跑一轮，失败在 Actions 页可观测（否则纯手动
+  # 起步的实验性 job 可能数周无人跑、坏了也没人知道）。
+  schedule:
+    - cron: "0 20 * * *"
+
+# P3-27（审查第二轮 N-9 留档）：本仓库尚无 git 远端——本文件全部 job 在配置
+# 远端并首次 push 之前从未真实运行，「CI 绿灯」是纸面能力；在此之前提交前请
+# 跑 `npm run ci:local`（run-local-ci.mjs 与本文件逐步对齐，含泄漏门）。
+# P3-27：全部 third-party action 钉扎到 commit SHA（tag 可变，被劫持时静默换
+# 代码）。SHAs 于 2026-10-07 经 GitHub API 解析；升级时按 release note 换新
+# SHA 并保留 # 注释里的版本线索。
+
+# 同一分支的新推送取消仍在跑的旧 run，避免排队堆积
+# P3-29：group 加入 event_name——此前 nightly schedule 与 push/PR 共用
+# `ci-<ref>` 分组，凌晨 nightly e2e 会把同分支刚推的 CI（或反之）取消掉，
+# 事件类型分开后互不抢占（schedule 的 ref 也是默认分支，仍会取消旧 nightly）。
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# P3-30：最小权限原则——workflow 顶层只读 contents；各 job 无 GitHub 写需求
+# （checkout 拉代码、上传 artifact 走各自 action 的 job 级 token 场景），缺省
+# 的 read/write 令牌只会放大被劫持 action 的 blast radius。
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    name: Frontend (typecheck / lint / gates / test / build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        # 仓库根即项目根（git toplevel 就是本目录，不存在 vela-cleanroom/ 子层）
+        working-directory: .
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 tag head（2026-10-07 API 解析）
+        with:
+          # P3（2026-10-27 复审）：棘轮基线步骤要比对「本次变更之前的提交」，该
+          # commit 必须真实存在于本地。checkout 默认 fetch-depth: 1 只拉当前
+          # 一个 commit——PR 面的 base 分支、push 面的 github.event.before 都不在
+          # 本地（此前 PR 面靠 `git fetch --depth=1` 补，push 面干脆退化）。
+          # 本仓库体积小（包 ~26MB、十余次提交），全量拉取是最可靠的做法：两面
+          # 的基准 commit 天然在本地，也不必依赖服务端「按 SHA 浅取」的可达性策略。
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      # P3-25（2026-10-25 复审第二轮）：棘轮基线「只减不增」的 diff 校验。
+      # 各脚本的 `--init-baseline --force` 后门已在源头堵死，这一步再拦
+      # 「手工改基线文件放宽棘轮」：比较 `git diff --numstat <基准>` 的新增行数
+      # 是否多于删除行数（本地 `npm run ci:local` 走同一函数）。
+      #
+      # P3（2026-10-27 复审）：此前只有 PR 面有基准（github.base_ref）——push 到
+      # master 时 BASE_REF 为空，脚本退化为对 HEAD 核验（工作树 vs 最近一次提交），
+      # 于是「提交里顺手放宽基线」在 push 面永远看不见。现在 push 事件用
+      # github.event.before（本次 push 前的分支 tip）作基准，diff 覆盖这次 push 的
+      # 全部提交；PR 面仍用 base 分支。两种事件都没有基准时（新分支的 before 是
+      # 全零 SHA、workflow_dispatch/schedule 无 before）才退化为 HEAD 口径。
+      - name: Ratchet baselines (only shrink)
+        env:
+          # PR 面：base 分支名（如 master）。
+          PR_BASE_REF: ${{ github.base_ref }}
+          # push 面：本次 push 前的分支 tip（40 位 SHA）；新分支为 40 个 0。
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          ZERO_SHA="0000000000000000000000000000000000000000"
+          BASE_REF=""
+          if [ -n "$PR_BASE_REF" ]; then
+            # fetch-depth: 0 已把 origin/* 全部分支拉到本地，优先直接用远端分支
+            # （避免浅取把仓库变成 shallow：留着基准由本地历史兜底）。
+            BASE_REF="origin/$PR_BASE_REF"
+            if ! git rev-parse --verify --quiet "$BASE_REF^{commit}" >/dev/null; then
+              # fetch-depth: 0 下正常走不到这里。取到才改用 FETCH_HEAD——**不能
+              # 无条件赋值**：actions/checkout 自己的 fetch 也写 FETCH_HEAD，
+              # 浅取失败时沿用会让「基准」变成 PR head/merge commit（等于对同一
+              # 棵树做 diff，放宽的基线永远看不出来）。取不到就保持
+              # origin/<base>，由下面统一核验 fail-closed。
+              if git fetch --depth=1 origin "$PR_BASE_REF"; then
+                BASE_REF="FETCH_HEAD"
+              fi
+            fi
+          elif [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "$ZERO_SHA" ]; then
+            BASE_REF="$PUSH_BEFORE_SHA"
+            if ! git rev-parse --verify --quiet "$BASE_REF^{commit}" >/dev/null; then
+              # force-push 后旧 tip 可能已不可达：浅取一次，仍取不到则下面 fail-closed。
+              git fetch --depth=1 origin "$BASE_REF" || true
+            fi
+          fi
+
+          if [ -z "$BASE_REF" ]; then
+            # 全零 SHA（新分支）/ 无 before（手动、定时）——没有可比对的基准，
+            # 沿用脚本默认的 HEAD 口径，与本地 `npm run ci:local` 一致。
+            node scripts/run-local-ci.mjs --baseline-only
+            exit 0
+          fi
+          # 基准必须真的在本地：此前「取不到就退回 HEAD」正是要堵的静默绕过，
+          # 这里显式核验并 fail-closed（宁可红一次，也不让放宽的基线溜过去）。
+          if ! git rev-parse --verify --quiet "$BASE_REF^{commit}" >/dev/null; then
+            echo "::error::无法取得基线比对基准 $BASE_REF（fetch 失败，或该 commit 已不可达）——拒绝在无基准的情况下核验棘轮基线"
+            exit 1
+          fi
+          node scripts/run-local-ci.mjs --baseline-only --diff-base="$BASE_REF"
+      # 以下顺序与 scripts/lib/lint-gates 的 PIPELINE_STEPS 逐条一致
+      # （check-lint-manifest 会断言同序同量）。新增/重排步骤只改那份清单。
+      #
+      # P1-03（2026-10-25 复审 · FL-05 回归）：`npm run check` 只做 `tsc -b`
+      # （根 references：app + node），不含 e2e。此前 check 里带着
+      # `tsc -p e2e/tsconfig.json --noEmit`，而它的 `types` 依赖
+      # e2e/node_modules/@wdio/*——必须先把 e2e 依赖装上。
+      - run: npm run check
+      # FL-05（2026-10-24 全局审查）：e2e spec 的类型检查进 PR 必过链。
+      # 装 e2e 依赖只为拿 @wdio 类型；真跑 WebDriver 需要 release 二进制 +
+      # 匹配的 msedgedriver，仍只在 nightly/dispatch 跑。
+      - run: npm --prefix e2e ci --no-save
+      - run: npm run typecheck:e2e
+      - run: npm run lint
+      - run: npm run format:check
+      # 发布清单行格式的跨语言行为测试（PowerShell sum/verify + JS 解析）。
+      - run: node --test scripts/release/manifest.test.mjs
+      - run: npm run lint:manifest
+      - run: npm run lint:anim
+      - run: npm run lint:tokens
+      - run: npm run lint:i18n
+      # Q-6b（第四轮审查修复）：IME 组合期 Enter 守卫门禁（keydown 裸判 Enter
+      # 缺 isComposing 即拦——中文输入法「回车选字」被误当作提交）。
+      - run: npm run lint:ime
+      - run: npm run lint:api
+      # 2026-11-03 接口收敛：跨语言注册表 / 事件 / 存储键 / Widget 注册表 /
+      # 共享 API 使用面 / WebView 加固。
+      - run: npm run lint:shortcuts
+      - run: npm run lint:events
+      - run: npm run lint:storage-keys
+      - run: npm run lint:widget-registry
+      # §3.5：ts-rs 生成类型必须有消费方（零导入需登记理由）。
+      - run: npm run lint:bindings
+      - run: npm run lint:shared-api
+      # R2-3：导出了但没人 import 也是接口腐化（与 lint:shared-api 互补：
+      # 那条管"调用面"，这条管"承诺面"）。
+      - run: npm run lint:exports
+      - run: npm run lint:webview
+      - run: npm run lint:sizes
+      # A-1/A-5：分层硬边界 + 窗口闸门清单（E-18 起为硬门禁：清单非空即
+      # exit 1；EN-4（第七轮审查）：修正本行旧注释的 advisory 表述）。
+      - run: npm run lint:layering
+      # R2-5：视觉 px → 布局 px 只准走 lib/layout-frame（手写 /uiZoom() 棘轮）。
+      - run: npm run lint:layout-units
+      # M1：十上下文归属 + 跨上下文依赖（存量冻结在 context-registry.json）。
+      - run: npm run lint:contexts
+      # R4：CSS 分层契约（层序 / 窗口隔离 / 分片清单 / effects 令牌 / 分片体量）。
+      - run: npm run lint:css-layers
+      - run: npm run lint:window-gates
+      # SEC-3（第七轮审查）：CSP 形态锁（tauri.conf.json 为严格 JSON 不能
+      # 带注释，说明与防线都在 scripts/check-csp-lock.mjs 头注）。
+      - run: npm run lint:csp
+      # EN-A（第八轮审查）：exhaustive-deps 抑制必须带 -- 理由注释。
+      - run: npm run lint:hooks
+      # P3-54（2026-10-25 复审）：静默失败门禁——脚本此前恒 exit 0 且不在链里。
+      # 现以 scripts/check-silent-failures-baseline.json 锁定，新增即红。
+      - run: npm run lint:silent
+      # 工具链自身测试（scripts/lib/*.test.mjs）——此前 source.test.mjs 无任何入口。
+      - run: npm run test:scripts
+      # T-17：带覆盖率阈值跑测试——vite.config.ts 的 thresholds（实测-2pt 棘轮）
+      # 在此机器强制，裸 vitest 不会校验阈值，coverage 数字无从守门。
+      - run: npm run test:coverage
+      - run: npm run build
+
+  backend:
+    name: Backend (fmt / clippy / test / bindings drift)
+    # windows crate 仅在 [target.'cfg(windows)'.dependencies]，bluetooth.rs
+    # 顶层 use windows:: 无 cfg 包裹，Linux 上编译必败——必须跑 Windows runner。
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: src-tauri
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 tag head（2026-10-07 API 解析）
+      - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable branch
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          workspaces: src-tauri
+      - run: cargo fmt --check
+      # M5：tauri.conf.json 的 resources 在 build script 期校验；先出 release
+      # host，否则根包 clippy/test 会因 target/release/*host.exe 不存在直接红。
+      - run: cargo build --release -p vela-hosts
+      # E-3：根包（含 [package] 的非虚拟 workspace 默认只作用根包）之外，
+      # 三个 workspace 成员显式 -p 覆盖——velatap 是注入 explorer 的原生 DLL
+      # （全仓风险最高代码），此前没有任何 clippy -D warnings / test 在 CI 跑。
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --all-targets -p velatap -p taskbar_common -p vela-symbolize -p host_protocol -p vela-hosts -- -D warnings
+      # B-8：windows crate feature 面可见性——不硬门禁（依赖升级天然带来合法
+      # 变化），但每次 CI 把展开面留档到日志，膨胀可回溯。
+      - name: Feature surface snapshot (visibility only)
+        run: cargo tree -e features --workspace
+      # --lib 含 ts-rs 导出测试：会把最新绑定写回 ../src/types/bindings
+      - run: cargo test --lib
+      - run: cargo test --lib -p velatap -p taskbar_common -p vela-symbolize -p host_protocol -p vela-hosts
+      - name: Bindings drift gate (ts-rs export must match committed files)
+        shell: bash
+        working-directory: .
+        # ZE-4：git diff 只看已跟踪文件——新增导出类型生成 untracked 绑定，
+        # 忘提交的 PR 此前绿灯（fresh clone 上永不触发）；补 status 非空即 fail。
+        run: |
+          git diff --exit-code -- src/types/bindings
+          test -z "$(git status --porcelain -- src/types/bindings)"
+
+  # E-10：依赖漏洞扫描（advisory，先告警不阻塞主链）。全部步骤 `|| true` /
+  # continue-on-error——job 永不红，结果只进日志供回溯；跑一段时间后按需把
+  # 高危（RustSec 未修复 / npm prod 高危）转硬门禁。E-21 已把 vitest 升到
+  # ^4.1.11 并 `npm audit fix` 收敛全量 0 漏洞（2026-10-07 基线 6 条 → 0）；
+  # 本 job 负责此后新出现的 advisory 可观测。
+  audit-advisory:
+    name: Dependency audit (advisory, non-blocking)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 tag head（2026-10-07 API 解析）
+      - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable branch
+      # 手写安装 + 运行（离线环境友好、不依赖第三方 action 的 check-run 权限）；
+      # 若安装耗时成为问题可换 rustsec/audit-check@v2（预编译二进制，更快）。
+      - name: Install cargo-audit (failure tolerated, advisory only)
+        run: cargo install cargo-audit --locked
+        continue-on-error: true
+      - name: cargo audit (RustSec advisories vs src-tauri/Cargo.lock)
+        working-directory: src-tauri
+        shell: bash
+        # P3-29：安装失败（上一步 continue-on-error）时显式打 annotation——
+        # 此前工具不存在会让 cargo audit 失败被 || true 吞掉，advisory job
+        # 输出为空仍绿，「可观测」退化为「日志里什么都没有也算观测」。
+        run: |
+          if ! command -v cargo-audit >/dev/null 2>&1; then
+            echo "::warning::cargo-audit 安装失败——本次 RustSec 扫描被跳过（日志里没有扫描结果 ≠ 依赖干净），请排查上一步"
+            exit 0
+          fi
+          cargo audit || true
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+      - name: npm audit --omit=dev (prod deps, advisory only)
+        run: npm audit --omit=dev || true
+      - name: npm audit (full, for the record — vitest chain knowns tracked in E-21)
+        run: npm audit || true
+
+  # e2e（手动 + nightly 定时）：前置条件重——需先 tauri:build 出 release
+  # 产物，且本机 WebView2 与 msedgedriver 大版本需匹配（见 e2e/README.md）。
+  # E-9：依赖安装失败必须红（continue-on-error 已移除——装不上依赖的 e2e
+  # 必然全红，静默跳过只会掩盖环境问题）；nightly 定时触发让失败可观测。
+  # FL-05（2026-10-24 全局审查）：`Run e2e` 步骤的 continue-on-error 也已移除
+  # ——「实验性」不再是失败不阻断的理由（驱动链前置已由下面的步骤保证）。
+  # PR 阻断面由 frontend job 的 e2e typecheck 承担（秒级、无需二进制）；
+  # 这条 job 仍只在 nightly/dispatch 跑（release 构建 90 分钟量级，PR 上不划算）：
+  # 显式条件 + 失败即红，nightly 的回归会在 Actions 页直接暴露。
+  e2e:
+    name: e2e (manual + nightly, hard-failing)
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    runs-on: windows-latest
+    # P3-34：60 → 90——冷缓存首轮（cargo 全量编译 tauri-driver + release 构建）
+    # 按 pessimistic 预估放宽；首轮 nightly 实测后回收到实测值 + 余量。
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 tag head（2026-10-07 API 解析）
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable branch
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: npm --prefix e2e ci --no-save
+      - name: Build release binary for e2e
+        run: npm run tauri:build
+      # N-10：驱动链前置（此前缺失——wdio 连不上 4444 必然失败）。
+      # 实现只有一份：e2e/scripts/setup-webdriver.ps1（tauri-driver、按本机
+      # WebView2 Runtime 版本下载 msedgedriver、4444 后台服务，失败即带原因退出）。
+      # 本地手跑同一条命令；此前这里的三个内联步骤与 e2e/README.md 各写一遍。
+      - name: Set up WebDriver chain (tauri-driver + msedgedriver + :4444)
+        shell: pwsh
+        run: ./e2e/scripts/setup-webdriver.ps1
+      - name: Run e2e
+        run: npm run test:e2e
+        # FL-05：不再 continue-on-error——套件失败即 job 失败（「实验性」不再是
+        # 静默跳过的理由；驱动链已由上一步 setup-webdriver.ps1 就位，失败说明真回归
+        # 或环境真坏，两者都该红）。数据隔离由 wdio.conf.ts 的沙盒在 onPrepare/onComplete
+        # 完成（runner 上把 %APPDATA%/%LOCALAPPDATA% 的应用目录换出，跑完换回）。
+
+  # 发布校验链（docs/releasing.md）：完整打包 → SHA256SUMS → verify 必须通过 →
+  # 篡改自测（对副本翻转一字节，断言 verify 非零退出）。打包耗时长，只手动触发。
+  release-verify:
+    name: "Release verify (manual: build / sum / verify / tamper self-test)"
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: .
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 tag head（2026-10-07 API 解析）
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable branch
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      # §3.15：同一自测此前连续出现两次（lint:manifest 只校验 frontend 流水线，
+      # 看不见 manual job 里的重复），保留一步。
+      - name: Manifest format self-test (fast)
+        run: node --test scripts/release/manifest.test.mjs
+      - name: Build installers (NSIS + MSI)
+        run: npm run tauri:build
+      - name: Generate SHA256SUMS
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release/sum.ps1 -Sidecars
+      - name: Verify SHA256SUMS (must pass)
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release/verify.ps1
+      - name: Tamper self-test (verify must fail on a modified copy)
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $bundle = 'src-tauri/target/release/bundle'
+          $tmp = Join-Path $env:RUNNER_TEMP 'tamper-test'
+          if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          Copy-Item -Recurse -Force "$bundle/nsis", "$bundle/msi" $tmp
+          Copy-Item -Force "$bundle/SHA256SUMS" $tmp
+          $exe = Get-ChildItem "$tmp/nsis" -Filter '*.exe' | Select-Object -First 1
+          $fs = [IO.File]::Open($exe.FullName, 'Open', 'ReadWrite')
+          $fs.Seek(1000, 'Begin') | Out-Null
+          $b = $fs.ReadByte()
+          $fs.Seek(1000, 'Begin') | Out-Null
+          $fs.WriteByte([byte](($b + 1) % 256))
+          $fs.Close()
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release/verify.ps1 -ArtifactDir $tmp
+          if ($LASTEXITCODE -eq 0) { throw 'tampered bundle passed verify - release chain is broken' }
+          Write-Host "tamper self-test OK: verify exit code $LASTEXITCODE (non-zero as expected)"
+      - name: Upload installers + manifest
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: vela-release-bundle
+          path: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/nsis/*.sha256
+            src-tauri/target/release/bundle/msi/*.msi
+            src-tauri/target/release/bundle/msi/*.sha256
+            src-tauri/target/release/bundle/SHA256SUMS
+          if-no-files-found: error

@@ -1,0 +1,1153 @@
+/**
+ * 跨组件的交互外壳：自绘下拉（.wsel）、网络监控增强、样式预设批量套用、
+ * 编组容器（.widget-group）。
+ *
+ * R4 分层：component 层 / 桌面层窗口专属（设置窗不加载）。本片原属
+ * styles/widget.css 第 10649–11677 行，按分节注释切出。
+ *
+ * ⚠ 分片顺序参与层叠：聚合器 styles/widget.css 的 @import 顺序必须保持
+ *   shell.css → clock.css → shortcut.css → tools.css → panels.css → cards.css → timetable.css → chrome.css
+ *   同权重选择器的先后胜负依赖它（check-css-layers 守门）。
+ */
+
+/**/
+.wsel {
+  position: relative;
+  flex-shrink: 0;
+}
+.wsel-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  max-width: 132px;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-10);
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--fs-12-5);
+  font-family: inherit;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    box-shadow var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-fast, 0.15s) var(--ease-out);
+}
+.wsel-field:hover {
+  border-color: var(--line-strong);
+}
+.wsel-field:active {
+  transform: scale(0.97);
+}
+.wsel-field.is-open {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.wsel-field span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 换值交换：挑中非当前项的瞬间，标签模糊淡入（Glide Select 的 swap）。 */
+.wsel[data-swap] .wsel-field > span {
+  animation: wsel-swap var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+@keyframes wsel-swap {
+  from {
+    opacity: 0.4;
+    filter: blur(2px);
+  }
+}
+.wsel-field svg {
+  color: var(--muted-2);
+  flex: none;
+  transition: transform var(--dur-fx, 0.2s) var(--ease-out);
+}
+.wsel-field.is-open svg {
+  transform: rotate(180deg);
+}
+/* X-2（第五轮审查修复）：portal 到 document.body + fixed——left/top 与
+   min-width（触发钮宽度下限，fixed 的百分比包含块是视口）由 JS 内联写入
+   （布局单位，锚点 gBCR÷uiZoom 快照），CSS 只留视觉与 transform-origin
+   （data-side 翻转 / data-align 对齐边时变换原点跟随触发角）。此前
+   absolute + top:calc(100%+6px) 内联于 .wsel（relative）下，被
+   .widget-card-body 的 overflow:auto 裁剪。 */
+.wsel-pop {
+  position: fixed;
+  z-index: var(--z-pop);
+  padding: 5px;
+  background: var(--popover-layer, var(--popover-bg, var(--paper-solid, var(--paper))));
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.4);
+
+  transform-origin: top right;
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity calc(var(--dur-fx-fast, 0.15s) * 0.8) var(--ease-fx, ease),
+    transform calc(var(--dur-fx-fast, 0.15s) * 0.8) var(--ease-out);
+  animation: wsel-in var(--dur-fx-fast, 0.15s) var(--ease-out) both;
+}
+.wsel-pop[data-align="left"] {
+  transform-origin: top left;
+}
+.wsel-pop[data-side="top"] {
+  transform-origin: bottom right;
+}
+.wsel-pop[data-side="top"][data-align="left"] {
+  transform-origin: bottom left;
+}
+.wsel-pop.is-closing {
+  opacity: 0;
+  transform: scale(0.95);
+  pointer-events: none;
+}
+@keyframes wsel-in {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+}
+.wsel-list {
+  position: relative;
+  display: grid;
+  gap: 1px;
+  max-height: 236px;
+  overflow-y: auto;
+}
+/* 滑行药丸：高亮本体（hover / 键盘移动时在行间平移）。 */
+.wsel-pill {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 28px;
+  border-radius: var(--rad-8);
+  background: var(--surface-hover);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform var(--dur-fx, 0.2s) var(--ease-element-move),
+    opacity var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+  z-index: 0;
+}
+.wsel-opt {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 28px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--rad-8);
+  background: none;
+  color: var(--ink);
+  font-size: var(--fs-12-5);
+  font-family: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  /* 四.2：is-selected 选中底色/文字色走过渡。 */
+  transition:
+    background var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease),
+    color var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease);
+}
+.wsel-opt-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 选中行：accent 字色 + 指针不在列表内时的静息底色（药丸接管后让位）。 */
+.wsel-opt.is-selected {
+  color: var(--accent);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.wsel-list[data-live] .wsel-opt.is-selected {
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wsel-pop {
+    animation: none;
+    transition: opacity var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease);
+    transform: none;
+  }
+  .wsel-pill {
+    transition: opacity var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+  }
+  .wsel[data-swap] .wsel-field > span {
+    animation: none;
+  }
+  .wsel-field:active {
+    transform: none;
+  }
+  .wsel-field svg {
+    transition: none;
+  }
+}
+
+/* ================================================================ */
+/* W-145/W-153/W-167/W-168 网络监控增强                              */
+/* ================================================================ */
+
+/* 系统监控：网络行趋势（↓/↑ 两条堆叠曲线） */
+.widget-sys-trend-net {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.widget-sys-trend-net .hw-spark {
+  height: 16px;
+}
+/* 系统监控：网卡断开徽标（W-145 幽灵行） */
+.widget-sys-net-down {
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-9);
+  line-height: 14px;
+  color: var(--danger, #ef4444);
+  background: color-mix(in srgb, var(--danger, #ef4444) 12%, transparent);
+}
+/* 硬件监控：网络卡片的双曲线 */
+.hw-net-sparks {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+}
+.hw-net-sparks .hw-spark {
+  height: 16px;
+}
+/* 硬件监控：展开的网络明细行（复用 hw-detail 网格，型号行加宽） */
+.hw-detail .hw-detail-wide {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Dock 迷你磁贴：网络行（文本形态） */
+.dock-mini-sys-text {
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-9);
+  color: var(--muted);
+}
+/* P2-8 任务栏网速条样式已拆至 feature-taskbar-net.css（该窗口走独立精简
+   入口 taskbar-net.html，主入口经 main.tsx 静态加载拆出的样式文件）。 */
+
+/**/
+.wbatch-preset-wrap {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+/* 复用右键菜单观感，但改为相对按钮绝对定位（菜单本身是 fixed）。 */
+.wbatch-preset-menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 150px;
+  /* 长预设列表的高度守卫：菜单向上展开，超出视口时收进滚动（按钮锚定菜单
+     无光标坐标可钳制，这是视口钳定的纵向等价物）。 */
+  max-height: min(320px, 60vh);
+  overflow-y: auto;
+}
+.wbatch-preset-empty {
+  color: var(--muted);
+  cursor: default;
+}
+
+/**/
+.widget-group {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-md);
+  /* 组级不透明度（--widget-bg-alpha = 全局 × 组 × 预览，GroupCard 内联）与
+     卡片玻璃同一 color-mix 口径；成员各自 opacity 是下一级，逐级相乘。 */
+  background: color-mix(
+    in srgb,
+    var(--paper-opaque, var(--paper-solid, var(--paper))) calc(var(--widget-bg-alpha, 1) * 100%),
+    transparent
+  );
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(180%);
+  backdrop-filter: blur(var(--glass-blur)) saturate(180%);
+  border: 1px solid var(--line);
+  box-shadow:
+    inset 0 0.5px 0 0 color-mix(in srgb, var(--ink) 7%, transparent),
+    inset 0 0 0 0.5px color-mix(in srgb, var(--ink) 3%, transparent);
+  overflow: hidden;
+}
+.widget-group.editing .widget-group-tabs {
+  cursor: grab;
+  background: color-mix(in srgb, var(--accent) 10%, var(--paper-solid));
+}
+/* 编辑模式可编辑暗示：虚线轮廓勾出整组边界（与合并投放同一语言），四角
+   手柄显形为实心角标——组体/标签条/把手均可拖，缩放从"看不见的 8px 死区"
+   变成可发现的手势。 */
+.widget-group.editing {
+  outline: 1px dashed color-mix(in srgb, var(--accent) 40%, transparent);
+  outline-offset: 1px;
+  /* color-hop 契约：selected 态换实线 ring + 外扩光晕，editing 基类补
+     box-shadow 过渡（选中/取消选中光晕渐显渐隐）。 */
+  transition: box-shadow var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+/* I4 组选中态：与卡片 .editing.selected 同语言（编辑底是虚线轮廓，选中转
+   实线 accent + 外扩 ring——框选/Ctrl 点选可含组的可视化确认）。 */
+.widget-group.editing.selected {
+  outline: 1.5px solid color-mix(in srgb, var(--accent) 85%, transparent);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent),
+    inset 0 0.5px 0 0 color-mix(in srgb, var(--ink) 7%, transparent),
+    inset 0 0 0 0.5px color-mix(in srgb, var(--ink) 3%, transparent);
+}
+/* I7 标签条溢出渐隐：外层包裹只承载两端覆盖层（滚动条隐藏、垂直滚轮又不滚
+   横向容器——渐隐是「还能滚」的唯一线索；卡片 has-more-below 同语言）。 */
+.widget-group-tabs-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+.widget-group-tabs-wrap::before,
+.widget-group-tabs-wrap::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 16px;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease);
+}
+.widget-group-tabs-wrap::before {
+  left: 0;
+  background: linear-gradient(to right, var(--tabs-fade, var(--paper-solid)), transparent);
+}
+.widget-group-tabs-wrap::after {
+  right: 0;
+  background: linear-gradient(to left, var(--tabs-fade, var(--paper-solid)), transparent);
+}
+.widget-group-tabs-wrap.can-left::before,
+.widget-group-tabs-wrap.can-right::after {
+  opacity: 1;
+}
+/* 编辑模式标签条底是 accent 混色，渐隐端点跟随同色才不突兀。 */
+.widget-group.editing .widget-group-tabs-wrap {
+  --tabs-fade: color-mix(in srgb, var(--accent) 10%, var(--paper-solid));
+}
+.widget-group.editing .widget-group-grip {
+  display: inline-flex;
+  flex: none;
+  align-self: stretch;
+  align-items: center;
+  color: var(--muted);
+  cursor: grab;
+  padding: 0 1px;
+}
+.widget-group.editing [data-resize-handle="nw"],
+.widget-group.editing [data-resize-handle="ne"],
+.widget-group.editing [data-resize-handle="sw"],
+.widget-group.editing [data-resize-handle="se"] {
+  background: color-mix(in srgb, var(--accent) 85%, transparent);
+  border-radius: var(--rad-2);
+  opacity: 0.9;
+}
+.widget-group.editing [data-resize-handle]:hover {
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.widget-group-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 3px 6px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.widget-group-tabs::-webkit-scrollbar {
+  display: none;
+}
+/* 拖拽摘出会话中被拖的源标签压暗占位（灵动岛 is-drag-source 同语言）。 */
+.widget-group-tab.extracting {
+  opacity: 0.35;
+}
+/* 灵动岛同款插入竖条：条内拖动时预告落位空槽（transform 由组件按包裹层内
+   布局坐标直写，离散跨槽才更新）。 */
+.widget-group-insert-bar {
+  position: absolute;
+  top: 3px;
+  bottom: 1px;
+  left: 0;
+  width: 2px;
+  border-radius: var(--rad-1);
+  background: var(--accent);
+  pointer-events: none;
+  z-index: 3;
+  transition: transform var(--dur-fx-fast) var(--ease-out);
+}
+.widget-group-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  border-radius: var(--rad-8) var(--rad-8) 0 0;
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  color: var(--muted);
+  font-size: var(--fs-11);
+  font-weight: 600;
+  padding: 0 9px;
+  max-width: 132px;
+  cursor: pointer;
+  /* opacity 入列：摘出会话的源标签压暗（.extracting 0.35）随过渡渐变，
+     此前只过渡 bg/color、压暗瞬变。 */
+  transition:
+    background var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease),
+    color var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease),
+    opacity var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease);
+}
+.widget-group-tab:hover {
+  color: var(--ink);
+}
+.widget-group-tab.active {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent-ink, var(--ink));
+}
+/* A4 类型图标（浏览器标签 favicon 语言；摘出幽灵克隆标签内容随行）。 */
+.widget-group-tab-ico {
+  display: inline-flex;
+  flex: none;
+  color: var(--muted-2, var(--muted));
+  transition: color var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease);
+}
+.widget-group-tab.active .widget-group-tab-ico {
+  color: var(--accent);
+}
+.widget-group-tab-name {
+  display: inline-block;
+  min-width: 0;
+  flex: 0 1 auto;
+  max-width: 100px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.widget-group-body {
+  flex: 1;
+  min-height: 0;
+  padding: 8px;
+  overflow: auto;
+  /* 成员内容的滚动条与卡片同一设计语言：原生滚动条一律隐藏（滚轮 /
+     触控板 / 键盘仍可滚），可发现性由 .has-more-below 底缘渐隐承担。
+     此前组内没有这条规则，并入编组后滚动条突然现身——它是穿透区里的
+     静态装饰（拖不动），直接读作「滑动条坏了」。 */
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.widget-group-body::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+/* 成员组件内部的滚动容器（待办列表 / 日程列表…）同样隐藏——卡片侧的
+   `.widget-card *` 通配截不到组内子树，漏了这条列表两侧会多出一条 17px 宽的
+   滚动条（与卡片内同一条列表的观感不一致，且它落在穿透区里拖不动）。 */
+.widget-group-body * {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.widget-group-body *::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+/* J-2 同语言：组体内容高出视口时底缘渐隐（与 .widget-card-body 同配方）。
+   组体不是定位元素，::after 相对 .widget-group 定位——组体是 flex:1 贴底，
+   两者视觉等价，且不必给组体加 position（会改成员内 absolute 元素的包含块）。 */
+.widget-group-body.has-more-below::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  bottom: 2px;
+  height: 26px;
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+  background: linear-gradient(
+    to top,
+    color-mix(
+      in srgb,
+      var(--paper-opaque, var(--paper-solid, var(--paper))) calc(var(--widget-bg-alpha, 1) * 100%),
+      transparent
+    ),
+    transparent
+  );
+  pointer-events: none;
+}
+/* 成员「鼠标穿透」开关：组内成员开启后内容区不接收指针事件（标签条仍可
+   切签/拖整组）；编辑模式恢复——全窗可交互的编辑手势不能被它挖掉一块。 */
+.widget-group-body[data-click-through="true"] {
+  pointer-events: none;
+  cursor: default;
+}
+.widget-group.editing .widget-group-body[data-click-through="true"] {
+  pointer-events: auto;
+}
+/* 切 tab 内容交换：纯 opacity 淡入（key 重挂驱动重播；G-4 桌面层禁 transform）。 */
+.widget-group-body-swap {
+  /* height:100% 是 `:is(.widget-card, .widget-group-body) .panel { height:100% }`
+     这层百分比链的中间环：卡片里 `.panel` 直接是 `.widget-card-body` 的子元素，
+     百分比直接可解；组内多了一层 swap（key 重挂宿主），高度 auto 会让面板的
+     height:100% 退化为 auto —— 待办列表的 `flex:1` 就吃不饱、内容撑高后
+     又回到「组体整块滚动」的老路。 */
+  height: 100%;
+  min-height: 0;
+  animation: group-body-in var(--dur-fx, 0.2s) var(--ease-out, ease-out);
+}
+@keyframes group-body-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+/**/
+.folder-popup-filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 10px 2px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ctl);
+  background: var(--surface-soft);
+  color: var(--muted-3);
+}
+.folder-popup-filter-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--fs-12);
+  line-height: 1.4;
+}
+.folder-popup-filter-input::placeholder {
+  color: var(--muted-3);
+}
+
+/**/
+.widget-template-row-btn.active {
+  color: var(--accent, #4f7cff);
+  border-color: var(--accent, #4f7cff);
+}
+.widget-template-row.pinned .widget-template-row-name {
+  color: var(--accent, #4f7cff);
+  font-weight: 600;
+}
+
+/* ---- 标签拖出摘成员的跟手幽灵（GroupCard 直挂 body）：fixed 定位坐标由
+   组件按 --ui-zoom 换算（left/top 布局单位，渲染再乘 zoom）；pointer-events
+   关闭不挡命中，data-interactive 让穿透采集上报它的矩形——指针始终在
+   幽灵上，拖动期间窗口保持可交互（手法同 dock-drag-ghost）。 ---- */
+.group-tab-ghost {
+  position: fixed;
+  z-index: var(--z-drag-ghost, 10111);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  /* A4：幽灵克隆源标签内容（图标 + 名称），布局与标签一致。 */
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: var(--rad-8, 10px);
+  background: var(--popover-layer, var(--popover-bg, var(--paper-solid)));
+  border: 1px solid color-mix(in srgb, var(--accent) 70%, var(--line-strong));
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--shadow-tint) 30%, transparent);
+  font-size: var(--fs-11);
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.group-tab-ghost .widget-group-tab-ico {
+  color: var(--accent);
+}
+/* 拖出标签条（摘出意图）：幽灵半透明预告「松手即摘出」，拖回条内恢复。 */
+.group-tab-ghost.is-removing {
+  opacity: 0.55;
+  transition: opacity var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+
+/**/
+.group-bloom {
+  position: fixed;
+  /* F10-06：原裸 z-index:60 游离在 global.css 的 z 阶梯外（该文件开头即写明
+     「全部 fixed 浮层消费令牌，禁止裸魔数」）。本层 portal 到 document.body，
+     不在 .widget-canvas 那个 fixed 栈里——取阶梯最低一档的浮层位：
+     压过画布与其卡片，低于浮层菜单（--z-float-menu，配置 popover 能盖住
+     预览）、模态遮罩与右键菜单。 */
+  z-index: var(--z-pop);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(86px, 1fr));
+  gap: 6px;
+  width: 280px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ctl);
+  /* --surface 从未定义（曾回退 92% 白底，暗色档白字白底）：改接 A1 求解的
+     弹层色（跟随自定义背景与不透明度滑条），纯 CSS 直开落 popover-bg。 */
+  background: var(--popover-layer, var(--popover-bg, var(--paper-solid)));
+  box-shadow: 0 10px 32px color-mix(in srgb, var(--shadow-tint) 36%, transparent);
+  animation: group-bloom-in var(--dur-fx-fast, 0.15s) var(--ease-spring-soft, ease-out);
+}
+.group-bloom.is-closing {
+  animation: group-bloom-out var(--dur-fx-fast, 0.15s) var(--ease-in, ease-in) forwards;
+}
+.group-bloom-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 4px;
+  border: 1px solid transparent;
+  border-radius: var(--rad-9);
+  background: transparent;
+  cursor: pointer;
+  transition:
+    background var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease),
+    border-color var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease);
+}
+.group-bloom-item:hover {
+  background: var(--surface-soft);
+  border-color: var(--line);
+}
+.group-bloom-item.active {
+  border-color: var(--accent, #4f7cff);
+}
+.group-bloom-icon {
+  display: inline-flex;
+  color: var(--muted-2, #666);
+  /* 四.2：active 成员图标变 accent 走过渡。 */
+  transition: color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.group-bloom-item.active .group-bloom-icon {
+  color: var(--accent, #4f7cff);
+}
+.group-bloom-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-11);
+  color: var(--ink);
+}
+@keyframes group-bloom-in {
+  from {
+    opacity: 0;
+    transform: scale(0.86);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes group-bloom-out {
+  to {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+
+/* ------------------------------------------------------------------ */
+
+.enc {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  padding: 12px 14px;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+}
+
+.calc .enc {
+  height: auto;
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+}
+.enc-tabs {
+  display: flex;
+  gap: 4px;
+}
+.enc-tabs button,
+.enc-seg button {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  border-radius: var(--radius-pill);
+  padding: 4px 12px;
+  font-size: var(--fs-12);
+  cursor: pointer;
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.enc-tabs button:hover,
+.enc-seg button:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+.enc-tabs button.is-active,
+.enc-seg button.is-active {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--ink);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+.enc-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+.enc-seg {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.enc-seg-gap {
+  width: 8px;
+}
+.enc-input {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  border-radius: var(--radius-md);
+  padding: 8px 10px;
+  font-size: var(--fs-12);
+  font-family: var(--mono);
+  min-height: 64px;
+  resize: vertical;
+  max-height: 150px;
+  outline: none;
+  transition:
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    box-shadow var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.enc-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.enc-error {
+  font-size: var(--fs-11-5);
+  /* CS-11（第八轮审查）：--danger 回退值统一为 #ef4444（与 global.css 预置
+     及其余 6 处一致，原 #e5484d 为孤值——仅 theme-engine 未跑时可见）。 */
+  color: var(--danger, #ef4444);
+}
+.enc-hint {
+  font-size: var(--fs-11-5);
+  color: var(--muted);
+}
+.enc-output {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--surface-soft);
+  border-radius: var(--radius-md);
+  padding: 8px 10px;
+  min-height: 52px;
+}
+.enc-output-text {
+  font-size: var(--fs-12);
+  font-family: var(--mono);
+  color: var(--ink);
+  word-break: break-all;
+  white-space: pre-wrap;
+  max-height: 90px;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+}
+.enc-output-actions {
+  display: flex;
+  gap: 6px;
+}
+.enc-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  border-radius: var(--radius-pill);
+  padding: 3px 10px;
+  font-size: var(--fs-11);
+  cursor: pointer;
+  transition:
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.enc-mini-btn:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+.enc-mini-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.enc-clear {
+  align-self: flex-end;
+}
+.enc-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  border: 1.5px dashed var(--line-strong);
+  background: var(--surface-soft);
+  border-radius: var(--radius-md);
+  padding: 14px 10px;
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.enc-drop:hover,
+.enc-drop.is-over {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+.enc-drop-name {
+  font-size: var(--fs-12);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.enc-drop-size {
+  font-size: var(--fs-11);
+  color: var(--muted-3);
+}
+.enc-run {
+  border: 0;
+  background: var(--accent);
+  color: var(--btn-fg);
+  border-radius: var(--radius-pill);
+  padding: 6px 14px;
+  font-size: var(--fs-12);
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    filter var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.enc-run:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.enc-run:active:not(:disabled) {
+  transform: scale(0.96);
+}
+.enc-run:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.enc-hashes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.enc-hash-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border: 0;
+  background: var(--surface-soft);
+  border-radius: var(--radius-md);
+  padding: 6px 9px;
+  text-align: left;
+  cursor: copy;
+  transition: filter var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+  /* 计算完成随 stagger 淡入上滑（对齐计算器历史行），不再瞬现。 */
+  animation: w-fade-slide-in var(--dur-fx, 0.2s) var(--ease-out) backwards;
+  animation-delay: calc(var(--sti, 0) * 0.03s);
+}
+.enc-hash-row:hover {
+  filter: brightness(1.05);
+}
+.enc-hash-label {
+  font-size: var(--fs-10-5);
+  font-weight: 700;
+  color: var(--muted);
+  letter-spacing: 0.04em;
+}
+.enc-hash-value {
+  font-size: var(--fs-11);
+  font-family: var(--mono);
+  color: var(--ink);
+  word-break: break-all;
+}
+.enc-verify {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.enc-verify-input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  border-radius: var(--radius-pill);
+  padding: 5px 12px;
+  font-size: var(--fs-11-5);
+  font-family: var(--mono);
+  outline: none;
+  transition:
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    box-shadow var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.enc-verify-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.enc-verify-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  font-size: var(--fs-11);
+  font-weight: 600;
+}
+.enc-verify-badge.is-ok {
+  color: var(--success);
+}
+.enc-verify-badge.is-bad {
+  /* CS-11：--danger 回退值统一（同上）。 */
+  color: var(--danger, #ef4444);
+}
+
+/* ------------------------------------------------------------------ */
+/**/
+/* ------------------------------------------------------------------ */
+
+.sw {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+  /* 内边距已由 .widget-card-body 按尺寸档提供（--wpad-*）。此处再叠一层
+     16px/14px 等于双重留白：最小尺寸 200×240 下两层共吃掉 56px 高度，
+     计次列表只剩两三行。 */
+  overflow: hidden auto;
+  scrollbar-width: thin;
+}
+/* ---- 秒表 · 尺寸自适应 ---- */
+/* 读数占满可用宽度：固定 40px 在窄卡会把 h:mm:ss.cc 折行 */
+:is(.widget-card, .widget-group-body)[data-wsize="lg"] .sw-display {
+  font-size: var(--fs-42);
+}
+:is(.widget-card, .widget-group-body)[data-wsize="sm"] .sw-display,
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .sw-display {
+  font-size: var(--fs-32);
+}
+:is(.widget-card, .widget-group-body)[data-compact="true"] .sw {
+  gap: 8px;
+}
+/* 横条：纵向排布改为「读数在左、按钮在右」的两行网格 */
+:is(.widget-card, .widget-group-body)[data-waxis="wide"] .sw {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto 1fr auto;
+  column-gap: 14px;
+  align-items: start;
+}
+:is(.widget-card, .widget-group-body)[data-waxis="wide"] .sw-display {
+  grid-row: 1 / span 2;
+  align-self: center;
+  text-align: left;
+}
+:is(.widget-card, .widget-group-body)[data-waxis="wide"] .sw-actions {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  justify-content: flex-start;
+  align-self: center;
+}
+:is(.widget-card, .widget-group-body)[data-waxis="wide"] .sw-laps,
+:is(.widget-card, .widget-group-body)[data-waxis="wide"] .sw-empty {
+  grid-column: 1 / -1;
+}
+:is(.widget-card, .widget-group-body)[data-waxis="wide"] .sw-cfg-hint {
+  grid-column: 1 / -1;
+}
+/* 极小档：计次行与「显示百分秒」开关让位给读数与按钮（开关在配置弹层里
+   同样可改，卡片内不再必占一行） */
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .sw-cfg-hint {
+  display: none;
+}
+:is(.widget-card, .widget-group-body)[data-compact="true"] .sw-lap {
+  padding: 3px 8px;
+}
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .sw-btn {
+  padding: 5px 10px;
+  gap: 4px;
+}
+.sw-display {
+  font-size: var(--fs-40);
+  font-weight: 800;
+  text-align: center;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  line-height: 1.1;
+  transition: color var(--dur-fx, 0.2s) var(--ease-fx, ease);
+}
+.sw-display.is-running {
+  color: var(--accent-ink);
+}
+.sw-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.sw-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  border-radius: var(--radius-pill);
+  padding: 6px 13px;
+  font-size: var(--fs-12);
+  cursor: pointer;
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    filter var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.sw-btn:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--line-strong);
+  background: var(--surface-soft);
+}
+.sw-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+.sw-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.sw-btn.is-primary {
+  border: 0;
+  background: var(--accent);
+  color: var(--btn-fg);
+  font-weight: 700;
+}
+.sw-btn.is-primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+  background: var(--accent);
+  color: var(--btn-fg);
+}
+.sw-laps {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  min-height: 0;
+}
+.sw-lap {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  background: var(--surface-soft);
+  border-radius: var(--radius-md);
+  padding: 5px 10px;
+  font-variant-numeric: tabular-nums;
+  animation: w-fade-slide-in var(--dur-fx-fast, 0.15s) var(--ease-out) backwards;
+}
+/* 清空计次：容器淡出退场（useDelayedUnmount 延迟卸载），不再瞬消。 */
+.sw-laps.is-closing {
+  animation: w-fade-out var(--dur-fx-fast, 0.15s) var(--ease-in) forwards;
+  pointer-events: none;
+}
+.sw-lap-idx {
+  font-size: var(--fs-11);
+  font-weight: 700;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.sw-lap-delta {
+  font-size: var(--fs-12);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.sw-lap-total {
+  margin-left: auto;
+  font-size: var(--fs-12);
+  color: var(--ink);
+}
+.sw-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  animation: w-fade-in var(--dur-fx, 0.2s) var(--ease-fx, ease) backwards;
+  color: var(--muted-3);
+  font-size: var(--fs-11-5);
+}
+.sw-cfg-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+  align-self: center;
+  font-size: var(--fs-11);
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+/* ------------------------------------------------------------------ */
+/**/
+/* ------------------------------------------------------------------ */
+
+.pin {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.18);
+}
+.pin img {
+  max-width: 100%;
+  max-height: 100%;
+  display: block;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.pin-empty {
+  flex-direction: column;
+  gap: 6px;
+  color: var(--muted-3);
+  font-size: var(--fs-11-5);
+}

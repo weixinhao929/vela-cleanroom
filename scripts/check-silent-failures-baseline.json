@@ -1,0 +1,7 @@
+[
+  "src/lib/sync/events.ts|* F-12：emit 失败此前完全静默（`.catch(() => {})`），而各通道的基线推进 /",
+  "src/widget/color-shared.ts|void import(\"@tauri-apps/api/event\").then(({ emit }) => emit(PALETTES_EVENT)).catch(() => {});",
+  "src/widget/locate-widget.ts|void import(\"@tauri-apps/api/event\").then(({ emit }) => emit(LOCATE_WIDGET_EVENT, instanceId)).catch(() => {})",
+  "src/widget/registry.tsx|EXPANDED_LOADERS[type]?.().catch(() => {});",
+  "src/widget/registry.tsx|for (const t of list) WIDGET_LOADERS[t]?.().catch(() => {});"
+]

@@ -1,0 +1,57 @@
+[package]
+name = "vela-hosts"
+version = "0.1.0"
+description = "Stateless satellite hosts for Vela (taskbar / display / capture)"
+authors = ["浩浩浩"]
+license = "LicenseRef-Private"
+edition = "2021"
+publish = false
+
+[lib]
+name = "vela_hosts"
+path = "src/lib.rs"
+
+[[bin]]
+name = "taskbar-host"
+path = "src/bin/taskbar_host.rs"
+
+[[bin]]
+name = "display-host"
+path = "src/bin/display_host.rs"
+
+[[bin]]
+name = "capture-host"
+path = "src/bin/capture_host.rs"
+
+[dependencies]
+host_protocol = { path = "../host_protocol" }
+# M5.4：TAP 管道协议与注入 DLL 共享同一份定义（不再从主 crate 复制一份）。
+taskbar_common = { path = "../taskbar_common" }
+# M5.2：抓屏结果的 PNG 编码在 host 内完成（帧不走管道：4K 一帧远超单帧上限）。
+image = { version = "0.25", default-features = false, features = ["png"] }
+# M5.4：驻留副本版本比对的 SHA-256 前缀口径已上收 host_protocol（§3.12）——
+# 同一算法只有一份实现，本 crate 不再直接依赖 sha2。
+log = { version = "0.4", features = ["std"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_System_Threading",
+  "Win32_System_Pipes",
+  "Win32_System_IO",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_LibraryLoader",
+  "Win32_System_SystemInformation",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_Com",
+  # VARIANT / VariantClear 在 windows 0.62 里被 Com+Ole 双门控（WMI 的
+  # IWbemClassObject::Get/Put 签名依赖它）。
+  "Win32_System_Ole",
+  "Win32_System_Variant",
+  "Win32_System_Wmi",
+  "Win32_Devices_Display",
+  "Win32_Graphics_Gdi",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }

@@ -1,0 +1,29 @@
+/**
+ * 桌面小组件层 · 窗口样式清单（R4 分层：window 层）。
+ *
+ * 桌面层窗口（resolveWindowKind() === "widget"）是唯一加载本文件的窗口；
+ * 设置窗只加载 settings.css + feature-views.css（此前设置窗为了几个段落
+ * 样式背上整份 290KB 组件样式，见 out/Vela-深度代码审查 §7.3 R4）。
+ *
+ * ⚠ 顺序即层叠：@import 按声明顺序参与层叠（CSS 规范），vite build 会把
+ *   它们收进同一份 CSS 产物。改动顺序前先想清楚同权重选择器的胜负——
+ *   典型：widget-anim.css 的状态动画必须排在 widget.css 之后才能压过
+ *   `:root[data-widget-entrance]` 的入场规则。
+ *
+ * 层序：component（widget.css → widget/ 下的组件分片）→ effects（widget-anim.css）
+ *       → window 专属特性（feature-*.css）。清单条数与顺序见
+ *       scripts/check-css-layers.mjs 的 WINDOW_MANIFEST（文档不复述条数，复述必漂移）。
+ */
+
+/* ── component 层：组件分片走聚合器，聚合器只保留顺序（分片清单见 COMPONENT_PARTS） ── */
+@import "./widget.css";
+
+/* ── effects 层：交互动画补全（状态类动画、关键帧、hover 反馈） ── */
+@import "./widget-anim.css";
+
+/* ── window 层：只在桌面层窗口渲染的特性 ── */
+@import "./feature-task-complete.css";
+@import "./feature-calendar.css";
+@import "./feature-widget-interaction.css";
+@import "./feature-pomodoro.css";
+@import "./feature-analytics.css";

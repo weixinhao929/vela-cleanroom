@@ -1,0 +1,599 @@
+/* ═══ 应用 Dock 栏（appdock）· component 层 ═══
+   只写盒模型 / 表面 / 排版。transition 与 @keyframes 在 effects 层
+   （feature-animations.css），见 src/styles/README.md 的五层契约。
+
+   五层玻璃结构（docs/vela-appdock-plan.md §4.6）：
+     1 底色 + 2 模糊  → .appdock-glass（唯一玻璃面，整条只有一个）
+     3 折射           → .appdock-refraction（M1 display:none，档 B 填图）
+     4 染色           → .appdock-tint
+     5 高光 / 6 阴影  → 都由 .appdock-glass 的 box-shadow 承担
+
+   禁用 `clip-path` 多边形：档 B 的快照要按同一圆角裁切，多边形裁形会逼着重做几何。 */
+
+.appdock {
+  /* 可被设置页内联覆盖（iconSize / tint / amp），这里给兜底值。
+     `--appdock-icon` 的兜底与 `APPDOCK_DEFAULTS.iconSize` 保持同一值（56）。 */
+  --appdock-icon: 56px;
+  --appdock-gap: 8px;
+  --appdock-r: var(--rad-20);
+  --appdock-amp: 0.34;
+  --appdock-tint: 0.1;
+  /* 底色**不复用 --paper**：默认（深）档它是 90% 不透明，做出来是塑料板。
+
+     三层拆分（否则设置里的「底色不透明度」没处落）：
+       --appdock-surface-rgb   主题基色（深/浅/glass 三档各一套）
+       --appdock-surface-base  主题基线不透明度（旧硬编码值 - 默认 6%）
+       --appdock-alpha-config  用户在设置里调的那根滑条（2%..18%，内联注入）
+     两者相加 = 最终不透明度；用户取默认 6% 时与旧值像素级一致。 */
+  --appdock-surface-rgb: 18, 20, 24;
+  --appdock-surface-base: 0.5;
+  --appdock-alpha-config: 0.06;
+  --appdock-rim: rgba(255, 255, 255, 0.22);
+  position: fixed;
+  z-index: var(--z-float-menu);
+  display: flex;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: var(--appdock-r);
+  color: var(--ink);
+  /* 让 z-index:-1..-3 的装饰层落在本元素自己的层叠上下文里 */
+  isolation: isolate;
+  translate: 0 0;
+}
+
+/* 两个主题档的底色：glass = 深色档，light = 浅色档（theme-engine.ts 的 setAttribute） */
+[data-theme="light"] .appdock {
+  --appdock-surface-rgb: 255, 255, 255;
+  --appdock-surface-base: 0.66;
+  --appdock-rim: rgba(255, 255, 255, 0.92);
+}
+
+[data-theme="glass"] .appdock {
+  --appdock-surface-rgb: 255, 255, 255;
+  --appdock-surface-base: 0.04;
+}
+
+/* 1 + 2 层：唯一玻璃面。外扩 0px —— 整条一个圆角，不做拼块（接缝会颜色不一）。 */
+.appdock-glass {
+  position: absolute;
+  inset: 0;
+  z-index: -3;
+  border-radius: inherit;
+  /* 顶部一层极淡的白梯度：桌面窗口里 `backdrop-filter` 未必采得到壁纸，
+     但“玻璃厚度”本身靠这层高光就能立住（不依赖桌面像素）。 */
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0) 46%),
+    rgba(var(--appdock-surface-rgb), calc(var(--appdock-surface-base) + var(--appdock-alpha-config)));
+  -webkit-backdrop-filter: blur(18px) saturate(1.6);
+  backdrop-filter: blur(18px) saturate(1.6);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.12),
+    inset 0 0 0 1px var(--appdock-rim),
+    0 10px 28px rgba(0, 0, 0, 0.3);
+  pointer-events: none;
+}
+
+/* ── 无底板模式（默认）─────────────────────────────────────────
+   图标直接浮在桌面上：玻璃 / 折射 / 染色三层全部退出，同时把 backdrop-filter
+   也关掉（opacity: 0 的元素仍会参与背景采样，白耗一层合成）。
+   拖入 / 即将移除的描边改由栏体伪元素承担（无框时 glass 的 box-shadow 不可见）。 */
+.appdock[data-background="off"] .appdock-glass,
+.appdock[data-background="off"] .appdock-refraction,
+.appdock[data-background="off"] .appdock-tint {
+  opacity: 0;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.appdock[data-background="off"].is-drop::before,
+.appdock[data-background="off"].is-removing::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 2px solid var(--accent);
+  pointer-events: none;
+}
+
+.appdock[data-background="off"].is-removing::before {
+  border-color: rgba(239, 68, 68, 0.8);
+}
+
+/* 无框时空态提示需要自己的可读背景（否则文字直接压在壁纸上） */
+.appdock[data-background="off"] .appdock-empty-hint {
+  padding: 0 12px;
+  border-radius: var(--rad-8);
+  background: rgba(16, 18, 22, 0.55);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+
+/* 3 层：折射。M1 空占位；档 B 由 .appdock-refraction 的 background-image 填充。 */
+.appdock-refraction {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  border-radius: inherit;
+  display: none;
+  background-position: center;
+  background-size: cover;
+  pointer-events: none;
+}
+
+[data-material="liquid"] .appdock-refraction {
+  display: block;
+}
+
+/* P3-41：`refraction=false` 时显式关掉折射层（配置此前无人消费，是死字段）。 */
+.appdock[data-refraction="off"] .appdock-refraction {
+  display: none;
+}
+
+/* 液态档：模糊已由 Rust 烘进快照，再叠 backdrop-filter 就是双模糊。 */
+[data-material="liquid"] .appdock-glass {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* 纯色档：不透明面板，不要模糊。 */
+[data-material="solid"] .appdock-glass {
+  background: var(--layer2, var(--paper));
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* 4 层：壁纸/主色染色（强度由 --appdock-tint 内联注入）。 */
+.appdock-tint {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  border-radius: inherit;
+  background: var(--accent);
+  opacity: var(--appdock-tint);
+  mix-blend-mode: soft-light;
+  pointer-events: none;
+}
+
+.appdock-tiles {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--appdock-gap);
+}
+
+/* ── 编辑模式：摆放态 ──────────────────────────────────────────
+   图标区**退出命中**：编辑时点图标不应启动应用，也不该进入排序（整条栏
+   在这个时机只做“摆位置”一件事）。命中只留给左上角的拖动把手。 */
+.appdock[data-editing="on"] {
+  pointer-events: none;
+  outline: 1px dashed rgba(129, 212, 250, 0.55);
+  outline-offset: 5px;
+}
+
+/* 整个栏体不吃事件（编辑时要能框选、能点底下的卡片），只留把手。 */
+.appdock[data-editing="on"] .appdock-move {
+  pointer-events: auto;
+}
+
+.appdock[data-editing="on"] .appdock-tiles {
+  pointer-events: none;
+  opacity: 0.72;
+}
+
+/* 编辑态把整条栏抬到编辑工具栏之上（`--appdock-lift` 由 TS 注入，贴顶为 0）。
+   用 translate 而不是改 bottom：只走合成层，也不触发 lint:layout-anim。
+   必须同时覆盖 `:focus-within`——它的“强制展开”规则特异性更高，
+   不覆盖的话点一下把手（有 tabIndex）就被拉回原位。 */
+.appdock[data-editing="on"],
+.appdock[data-editing="on"]:focus-within {
+  translate: 0 calc(var(--appdock-lift, 0px) * -1);
+}
+
+/* 拖动把手：栏体左上角外侧，在图标区之外（图标区已关掉命中）。 */
+.appdock-move {
+  position: absolute;
+  left: -10px;
+  top: -14px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  border-radius: var(--rad-6);
+  background: rgba(16, 18, 22, 0.82);
+  color: rgba(226, 234, 246, 0.92);
+  cursor: grab;
+  /* 触屏拖动不跟着页面滚。 */
+  touch-action: none;
+}
+
+.appdock-move:hover {
+  background: rgba(30, 34, 42, 0.94);
+  color: #fff;
+}
+
+.appdock.is-moving .appdock-move {
+  cursor: grabbing;
+}
+
+.appdock-move:focus-visible {
+  outline: 2px solid rgb(129 212 250 / 0.75);
+  outline-offset: 1px;
+}
+
+[data-theme="light"] .appdock-move {
+  border-color: rgba(0, 0, 0, 0.14);
+  background: rgba(255, 255, 255, 0.94);
+  color: rgba(38, 42, 50, 0.9);
+}
+
+[data-theme="light"] .appdock-move:hover {
+  background: #fff;
+  color: rgb(24 26 30 / 0.95);
+}
+
+/* 「开始」按钮（打开启动台）：**与图标同宽略大一点**（1.06×）。
+   它不是 `.appdock-tile`（拖拽排序 / 插入位 / 邻居让位全按下标工作），
+   但放大用同一条曲线：`--e` 由 useAppDockMagnify 经 leadRef 单独写入，
+   transform / 层序写法与图标一致（底部对齐、按系数提层）。 */
+.appdock-launcher {
+  --e: 0;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: calc(var(--appdock-icon) * 1.06);
+  height: calc(var(--appdock-icon) * 1.06);
+  padding: 0;
+  border: 0;
+  border-radius: var(--rad-12);
+  background: transparent;
+  /* Windows 徽标蓝：不跟主题 accent（浅色主题的 accent 是橙色，橙色四格不像开始按钮）。 */
+  color: rgb(129 212 250 / 0.95);
+  cursor: pointer;
+  transform-origin: bottom center;
+  /* 放大后要压住邻居（否则右侧图标会盖住正在放大的按钮）。 */
+  z-index: calc(var(--e) * 10);
+  transform: translateY(calc(var(--e) * -0.18 * var(--appdock-icon))) scale(calc(1 + var(--e) * var(--appdock-amp)));
+}
+
+.appdock-launcher:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: rgb(190 232 255 / 1);
+}
+
+.appdock-launcher:active {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+/* 启动台正开着：按钮保持高亮，用户知道“再点一下是关”的语义。
+   关闭信号由 Rust `launcher:closed` 广播（Esc / 点面板外 / 失焦 / 启动应用）。 */
+.appdock-launcher.is-active {
+  background: rgba(129, 212, 250, 0.16);
+  color: rgb(190 232 255 / 1);
+}
+
+.appdock[data-background="off"] .appdock-launcher.is-active {
+  background: rgba(12, 14, 18, 0.55);
+}
+
+[data-theme="light"] .appdock-launcher.is-active {
+  background: rgba(0, 120, 212, 0.14);
+}
+
+.appdock-launcher:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* 无底板时白色 hover 在亮壁纸上会糊掉：改成暗底。 */
+.appdock[data-background="off"] .appdock-launcher:hover {
+  background: rgba(12, 14, 18, 0.42);
+}
+
+/* 与图标列的分隔线：垂直居中于图标高度，不抢视觉。 */
+.appdock-launcher-sep {
+  width: 1px;
+  height: calc(var(--appdock-icon) * 0.56);
+  margin-bottom: calc(var(--appdock-icon) * 0.2);
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.appdock[data-background="off"] .appdock-launcher-sep {
+  background: rgba(12, 14, 18, 0.28);
+}
+
+[data-theme="light"] .appdock-launcher {
+  color: rgb(0 120 212 / 0.95);
+}
+
+/* 悬停标题：由栏体统一画（图标本身在缩放，气泡跟着放大会糊）。
+   基准是「峰值放大后的图标顶点」：上浮 0.18 + 放大溢出 0.34 ≈ 0.52 倍图标高，
+   再留 10px 间距——否则指针一停气泡就被图标顶住。 */
+.appdock-tip {
+  position: absolute;
+  bottom: calc(var(--appdock-icon) * 0.52 + 10px);
+  /* 必须高于所有 tile（它们按放大系数可到 10），否则气泡被图标盖住 */
+  z-index: 20;
+  max-width: 220px;
+  padding: 3px 9px;
+  border-radius: var(--rad-8);
+  background: rgba(14, 16, 20, 0.88);
+  color: #fff;
+  font-size: var(--fs-11);
+  line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+[data-theme="light"] .appdock-tip {
+  background: rgba(28, 30, 36, 0.84);
+}
+
+/* 顶边时气泡翻到下方（否则会升出屏幕外） */
+.appdock[data-edge="top"] .appdock-tip {
+  bottom: auto;
+  top: calc(var(--appdock-icon) * 0.52 + 10px);
+}
+
+/* 拖入插入位：只画一根竖线，不改布局（改布局会让命中区逐帧抖动） */
+.appdock-drop-line {
+  position: absolute;
+  top: 0;
+  z-index: 11;
+  width: 2px;
+  height: var(--appdock-icon);
+  border-radius: var(--rad-2);
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.appdock-tile {
+  /* 放大系数（0..1），由 useAppDockMagnify 逐帧写入；未悬停时恒 0。 */
+  --e: 0;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--appdock-icon);
+  height: var(--appdock-icon);
+  padding: 0;
+  border: 0;
+  border-radius: var(--rad-12);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transform-origin: bottom center;
+  /* 拖拽位移：--drag-dx 是「被拖项跟手」，--drag-shift 是「邻居让位」；
+     两者与放大用的 transform 是独立属性，可叠加不互盖。 */
+  --drag-dx: 0px;
+  --drag-shift: 0px;
+  /* `--flip-*` 是松手落位动画（FLIP）的起始偏移，由 AppDockShell 写入后归零。 */
+  --flip-x: 0px;
+  --flip-y: 0px;
+  translate: calc(var(--drag-dx) + var(--drag-shift) + var(--flip-x)) var(--flip-y);
+  /* 放大后相邻图标会重叠（栏体宽度刻意不变，避免每帧重算几何）：
+     按放大系数提层，离指针最近的那枚压在最上面——否则右侧图标会盖住
+     正在放大的那个，看起来像“缺口”。 */
+  z-index: calc(var(--e) * 10);
+  /* 只动 transform：栏体几何不变，命中区不重算 */
+  transform: translateY(calc(var(--e) * -0.18 * var(--appdock-icon))) scale(calc(1 + var(--e) * var(--appdock-amp)));
+}
+
+.appdock-tile-icon {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+}
+
+/* 图标提取中的占位：色块用 currentColor 自适应主题，冷启动时不会先闪一排
+   线性图标再跳成真图标（提取失败时仍然回退线性图标，两者可区分）。 */
+.appdock-tile-skeleton {
+  width: 70%;
+  height: 70%;
+  border-radius: var(--rad-10);
+  background: currentColor;
+  opacity: 0.14;
+}
+
+.appdock-tile-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  /* 图标本身已是 PNG，缩放时给一点点锐度，避免 48px 显示发糊 */
+  image-rendering: -webkit-optimize-contrast;
+}
+
+/* 倒影：只镜像图标底部一条，占位由栏体下内边距预留（见下方 data-reflect 规则）。
+   不用 -webkit-box-reflect：它不受栏体下沿约束，会画到任务栏上去，且与
+   backdrop-filter 同层时容易诱发逐帧重绘。 */
+.appdock-tile-reflect {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: 100%;
+  height: calc(var(--appdock-icon) * 0.28);
+  overflow: hidden;
+  opacity: 0.4;
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.8), transparent 92%);
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.8), transparent 92%);
+  pointer-events: none;
+}
+
+/* 镜像点：`scaleY(-1)` 绕自身中心翻转后，容器可见区正好是图标底部那段 */
+.appdock-tile-reflect img {
+  width: 100%;
+  height: var(--appdock-icon);
+  object-fit: contain;
+  transform: scaleY(-1);
+  image-rendering: -webkit-optimize-contrast;
+}
+
+/* 打开倒影时给栏体下方预留一条镜像带，图标才不会贴在玻璃下沿 */
+.appdock[data-reflect="on"] {
+  padding-bottom: calc(8px + var(--appdock-icon) * 0.28);
+}
+
+/* 空态没有图标可镜像，不留空位 */
+.appdock[data-reflect="on"].is-empty {
+  padding-bottom: 8px;
+}
+
+/* 运行指示点：48px 图标下 3px 几乎看不见，提到 4px 并加一圈暗描边
+   （浅色主题 / 浅色壁纸下才不会糊在玻璃上）。位置仍在图标底边外侧，
+   与倒影带（从 100% 开始）不重叠。 */
+.appdock-running-dot {
+  position: absolute;
+  bottom: -4px;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.22);
+  opacity: 0.72;
+  transform: translateX(-50%);
+}
+
+.appdock-empty-hint {
+  padding: 0 10px;
+  font-size: var(--fs-11);
+  line-height: calc(var(--appdock-icon) - 6px);
+  opacity: 0.7;
+  white-space: nowrap;
+}
+
+/* 空栏的“打开启动台”入口：按钮但要看起来像提示（不带原生按钮盒子）。 */
+.appdock-empty-hint.is-action {
+  border: 0;
+  border-radius: var(--rad-10);
+  background: rgba(255, 255, 255, 0.12);
+  color: inherit;
+  font-family: inherit;
+  cursor: pointer;
+  opacity: 1;
+}
+
+.appdock-empty-hint.is-action:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.appdock-empty-hint.is-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.appdock[data-background="off"] .appdock-empty-hint.is-action {
+  background: rgba(12, 14, 18, 0.42);
+}
+
+/* 排序中：整条换 grab 光标。 */
+.appdock.is-reordering,
+.appdock.is-reordering .appdock-tile {
+  cursor: grabbing;
+}
+
+/* 被拖的那枚“拿起来”：提层 + 微放大 + 跟随形状的投影（用独立 `scale`，
+   不覆盖放大用的 transform）。 */
+.appdock-tile.is-dragging {
+  z-index: 30;
+  scale: 1.06;
+  opacity: 0.95;
+  filter: drop-shadow(0 8px 16px rgba(0, 0, 0, 0.35));
+}
+
+/* 拖出栏体 120px = 即将移除：玻璃描边变红，被拖图标退成半透明。 */
+.appdock.is-removing .appdock-glass {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.12),
+    inset 0 0 0 2px rgba(239, 68, 68, 0.7),
+    0 10px 28px rgba(0, 0, 0, 0.3);
+}
+
+.appdock.is-removing .appdock-tile.is-dragging {
+  opacity: 0.32;
+  filter: none;
+}
+
+/* 自动隐藏：收起后留 6px 供悬停唤回；整条仍是一个命中区。 */
+.appdock.is-hidden {
+  translate: 0 calc(100% - 6px);
+}
+
+.appdock[data-edge="top"].is-hidden {
+  translate: 0 calc(-100% + 6px);
+}
+
+/* 键盘 Tab 进收起态的栏时强制展开：否则焦点环落在屏幕外，键盘用户根本
+   看不到自己选中了哪一项（等于无法操作）。特异度与上面两条持平，靠顺序覆盖。 */
+.appdock:focus-within,
+.appdock[data-edge="top"]:focus-within {
+  translate: 0 0;
+}
+
+/* 收起后那 6px 上给一条极淡的把手：告诉鼠标“这里能唤回”（纯装饰，不吃事件）。 */
+.appdock.is-hidden::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  width: 26px;
+  height: 2px;
+  border-radius: var(--rad-2);
+  background: currentColor;
+  opacity: 0.28;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.appdock[data-edge="top"].is-hidden::after {
+  top: 2px;
+  bottom: auto;
+}
+
+/* 超宽（图标总宽超出屏幕）：栏体限宽 + 横向滚动。
+   滚动容器的上下内边距必须容得下「上浮 + 放大」的溢出（约 0.54 倍图标高），
+   否则 overflow-y: hidden 会把放大中的图标裁掉一半。 */
+.appdock.is-overflow {
+  max-width: calc(100vw - 16px);
+  padding-left: 2px;
+  padding-right: 2px;
+}
+
+.appdock.is-overflow .appdock-tiles {
+  padding: calc(var(--appdock-icon) * 0.54) 8px 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  /* 隐藏滚动条（系统风格）+ 两端渐隐暗示还能滚 */
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%);
+}
+
+.appdock.is-overflow .appdock-tiles::-webkit-scrollbar {
+  display: none;
+}
+
+/* 拖入态：只加描边，不改几何（避免命中区抖动） */
+.appdock.is-drop .appdock-glass {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    inset 0 0 0 2px var(--accent),
+    0 10px 28px rgba(0, 0, 0, 0.3);
+}
+
+.appdock-tile:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.appdock.is-empty {
+  min-width: 180px;
+}

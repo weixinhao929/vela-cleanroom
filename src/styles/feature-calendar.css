@@ -1,0 +1,2250 @@
+/**/
+
+.widget-calendar {
+  --cal-hair: color-mix(in srgb, var(--line) 70%, transparent);
+  --cal-pop-bg: color-mix(in srgb, var(--bg) 82%, var(--paper-solid));
+  --cal-today: var(--accent);
+  --cal-num: 28px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  height: 100%;
+  min-height: 0;
+  font-variant-numeric: tabular-nums;
+}
+.widget-cal-file {
+  display: none;
+}
+
+/* ---------- 头部：大号月份标题 + 右侧操作 ---------- */
+.widget-cal-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  min-width: 0;
+}
+.widget-cal-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  margin-right: auto;
+  padding: 2px 6px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: var(--rad-8);
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--dur-fx-fast) var(--ease-fx);
+}
+.widget-cal-title:hover,
+.widget-cal-title.open {
+  background: var(--surface-hover);
+}
+.widget-cal-title-main {
+  font:
+    700 var(--fs-20) / 1.1 Outfit,
+    sans-serif;
+  letter-spacing: -0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.widget-cal-title-year {
+  font:
+    500 var(--fs-20) / 1.1 Outfit,
+    sans-serif;
+  color: var(--muted-2);
+}
+.widget-cal-title-caret {
+  align-self: center;
+  color: var(--muted-2);
+  transition: transform var(--dur-fx-fast) var(--ease-out);
+}
+.widget-cal-title.open .widget-cal-title-caret {
+  transform: rotate(180deg);
+}
+.widget-cal-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.widget-cal-actions > button,
+.widget-cal-nav > button {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--rad-8);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    background var(--dur-fx-fast) var(--ease-fx),
+    color var(--dur-fx-fast) var(--ease-fx),
+    transform var(--dur-fx-xfast) var(--ease-out);
+}
+.widget-cal-actions > button:hover,
+.widget-cal-nav > button:hover,
+.widget-cal-actions > button.on {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+.widget-cal-actions > button:active,
+.widget-cal-nav > button:active {
+  transform: scale(0.9);
+}
+.widget-cal-actions > .widget-cal-today {
+  width: auto;
+  padding: 0 10px;
+  margin-right: 2px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent-ink);
+  font-size: var(--fs-11-5);
+  font-weight: 650;
+  transition:
+    background var(--dur-fx-fast) var(--ease-fx),
+    color var(--dur-fx-fast) var(--ease-fx),
+    transform var(--dur-fx-xfast) var(--ease-out);
+}
+.widget-cal-actions > .widget-cal-today:hover {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--accent-ink);
+}
+.widget-cal-actions > .widget-cal-today.is-current {
+  background: transparent;
+  color: var(--muted);
+}
+.widget-cal-nav {
+  display: inline-flex;
+  margin-left: 2px;
+  padding-left: 4px;
+  border-left: 1px solid var(--line-soft);
+}
+/* ---------- 头部 · 尺寸自适应 ----------
+   头部一行放了「标题 + 今天 + 搜索 + 添加 + 前后翻页」五个交互位，合计约
+   150px；窄卡内容区仅 ~200px 时标题会被压到只剩一个月字。按卡片的尺寸档
+   把按钮与标题各降一档，保证「先看清是哪个月」而不是按钮够大。 */
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .widget-cal-actions > button,
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .widget-cal-nav > button {
+  width: 24px;
+  height: 24px;
+}
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .widget-cal-actions > .widget-cal-today {
+  padding: 0 7px;
+  margin-right: 0;
+  font-size: var(--fs-10-5);
+}
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .widget-cal-title-main,
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .widget-cal-title-year {
+  font-size: var(--fs-16);
+}
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .widget-cal-nav {
+  margin-left: 0;
+  padding-left: 2px;
+}
+/* 紧凑档：模式条的分段按钮收窄，三项仍完整可见（低于 38px 会换行） */
+:is(.widget-card, .widget-group-body)[data-compact="true"] .widget-cal-seg > button {
+  min-width: 30px;
+  padding: 3px 7px;
+}
+/* 横条卡片：头部与模式条已占去大半高度，交互位间距再收一档，把省下的
+   纵向空间留给主体（月格 / 周条） */
+:is(.widget-card, .widget-group-body)[data-waxis="wide"] .widget-cal-header {
+  gap: 6px;
+}
+/* ---------- 模式条：滑块分段控件 + 订阅状态 + 更多 ---------- */
+.widget-cal-mode {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  min-width: 0;
+}
+.widget-cal-seg {
+  --seg-n: 3;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--seg-n), minmax(0, 1fr));
+  padding: 2px;
+  border-radius: var(--rad-9);
+  background: var(--surface-soft);
+}
+.widget-cal-seg-thumb {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  width: calc((100% - 4px) / var(--seg-n));
+  border-radius: var(--rad-7);
+  background: var(--paper-solid);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.08),
+    0 0 0 0.5px var(--line-soft);
+  transform: translateX(calc(var(--seg-idx, 0) * 100%));
+  transition: transform var(--dur-spatial-fast) var(--ease-spatial);
+}
+.widget-cal-seg > button {
+  position: relative;
+  min-width: 38px;
+  padding: 3px 10px;
+  border: 0;
+  border-radius: var(--rad-7);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-11);
+  font-weight: 600;
+  cursor: pointer;
+  transition: color var(--dur-fx-fast) var(--ease-fx);
+}
+.widget-cal-seg > button:hover,
+.widget-cal-seg > button.active {
+  color: var(--ink);
+}
+.widget-cal-mode-spacer {
+  flex: 1;
+}
+.widget-cal-io {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  border: 0;
+  border-radius: var(--rad-7);
+  background: transparent;
+  color: var(--muted-2);
+  cursor: pointer;
+  transition:
+    background var(--dur-fx-fast) var(--ease-fx),
+    color var(--dur-fx-fast) var(--ease-fx);
+}
+.widget-cal-io:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+.widget-cal-ics.error {
+  color: var(--danger);
+}
+.widget-cal-ics.loading svg {
+  animation: cal-spin var(--dur-spinner) linear infinite;
+}
+@keyframes cal-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.widget-cal-import-note {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-10-5);
+  color: var(--success);
+  animation: cal-pop-in var(--dur-fx) var(--ease-out) both;
+}
+.widget-cal-import-note.error {
+  color: var(--danger);
+}
+
+/* ---------- 主区骨架：分页 / 分栏 ---------- */
+.widget-cal-main {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.widget-cal-main > section {
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.layout-split.wide-split .widget-cal-main {
+  flex-direction: row;
+}
+.layout-split.wide-split .widget-cal-main > section.widget-cal-page {
+  flex: 1.15 1 0;
+}
+.widget-cal-page {
+  animation: cal-page-in var(--dur-fx) var(--ease-out) both;
+}
+@keyframes cal-page-in {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+}
+
+/* ---------- 浮层（搜索 / 年月选择）：卡片内毛玻璃卡片 ---------- */
+.widget-cal-search,
+.widget-cal-picker {
+  position: absolute;
+  /* R10-P2-6：锚在模式条（尺寸控件行）下方——此前 40px 正落在模式条
+     （y≈34–58）中部，z-index 20 会把它横切盖住约 3/4。 */
+  top: 58px;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--rad-14);
+  background: var(--cal-pop-bg);
+  backdrop-filter: blur(var(--blur, 20px)) saturate(1.4);
+  box-shadow:
+    var(--shadow),
+    0 10px 30px rgba(0, 0, 0, 0.12);
+  transform-origin: top center;
+  animation: cal-pop-in var(--dur-fx) var(--ease-out) both;
+}
+@keyframes cal-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+.widget-cal-picker.is-closing,
+.widget-cal-search.is-closing {
+  animation: w-fade-out var(--dur-fx) var(--ease-in) forwards;
+  pointer-events: none;
+}
+.widget-cal-search {
+  padding: 6px;
+  /* R10-P2-7：面板总高封顶在卡片内（定位上下文 = .widget-calendar 根，
+     100% = 卡高）——默认 320×320 卡型下结果 ≥6 条时底部不再被
+     :is(.widget-card, .widget-group-body) 的 overflow:hidden 裁掉；结果区内部滚动。 */
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100% - 66px);
+}
+.widget-cal-search-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  color: var(--muted-2);
+}
+.widget-cal-search-field input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--fs-13);
+}
+.widget-cal-search-field input::placeholder {
+  color: var(--muted-2);
+}
+.widget-cal-search-kbd {
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-4);
+  font: inherit;
+  font-size: var(--fs-9-5);
+  color: var(--muted-2);
+}
+.widget-cal-search-results {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 240px;
+  margin-top: 4px;
+  padding-top: 4px;
+  overflow-y: auto;
+  border-top: 1px solid var(--line-soft);
+  /* 面板被 max-height 压缩时由结果区吸收（内部滚动）。 */
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.widget-cal-search-results button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--rad-8);
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.widget-cal-search-results button.active {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.widget-cal-search-results .t {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-12-5);
+  font-weight: 600;
+}
+.widget-cal-search-results .m {
+  font-size: var(--fs-10-5);
+  color: var(--muted);
+}
+.widget-cal-search-empty {
+  padding: 10px 8px;
+  font-size: var(--fs-11);
+  color: var(--muted-2);
+  text-align: center;
+}
+.widget-cal-picker {
+  padding: 10px;
+}
+.widget-cal-picker-year {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.widget-cal-picker .widget-cal-picker-year button {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--rad-8);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    background var(--dur-fx-fast) var(--ease-fx),
+    color var(--dur-fx-fast) var(--ease-fx);
+}
+.widget-cal-picker .widget-cal-picker-year button:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+.widget-cal-picker-year-input {
+  width: 72px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  text-align: center;
+  font:
+    700 var(--fs-16) / 1 Outfit,
+    sans-serif;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+.widget-cal-picker-year-input::-webkit-outer-spin-button,
+.widget-cal-picker-year-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.widget-cal-picker-months {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+.widget-cal-picker-months button {
+  padding: 8px 0;
+  border: 0;
+  border-radius: var(--rad-9);
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--fs-12);
+  font-weight: 550;
+  cursor: pointer;
+  transition:
+    background var(--dur-fx-fast) var(--ease-fx),
+    color var(--dur-fx-fast) var(--ease-fx),
+    transform var(--dur-fx-xfast) var(--ease-out);
+}
+.widget-cal-picker-months button:hover {
+  background: var(--surface-hover);
+}
+.widget-cal-picker-months button:active {
+  transform: scale(0.95);
+}
+.widget-cal-picker-months button.current {
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+.widget-cal-picker-months button.active {
+  background: var(--accent);
+  color: var(--btn-fg);
+}
+/* ---------- 月视图：星期表头 ---------- */
+.widget-cal-week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  flex: none;
+  padding-bottom: 4px;
+}
+.widget-cal-week.with-week-num {
+  grid-template-columns: 7% repeat(7, minmax(0, 1fr));
+}
+.widget-cal-week span {
+  text-align: center;
+  font-size: var(--fs-10);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
+.widget-cal-week span.weekend,
+.widget-cal-week-num-head {
+  color: var(--muted-2);
+}
+.widget-cal-week.mini span {
+  font-size: var(--fs-9);
+}
+
+/**/
+.widget-cal-grid {
+  flex: 1 1 0;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: repeat(6, minmax(0, 1fr));
+  /* 切月方向化滑入：--cal-dir 由组件注入（-1 / 0 / 1）。 */
+  animation: cal-grid-dir var(--dur-fx-slow) var(--ease-out) backwards;
+}
+@keyframes cal-grid-dir {
+  from {
+    opacity: 0;
+    transform: translateX(calc(var(--cal-dir, 0) * 16px));
+  }
+}
+.widget-cal-row {
+  position: relative;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  border-top: 1px solid var(--cal-hair);
+}
+.widget-cal-grid.with-week-num .widget-cal-row {
+  grid-template-columns: 7% repeat(7, minmax(0, 1fr));
+}
+.widget-cal-grid.mini .widget-cal-row {
+  border-top: 0;
+}
+.widget-cal-week-num {
+  display: grid;
+  place-items: center;
+  font-size: var(--fs-9);
+  font-weight: 600;
+  color: var(--muted-2);
+  user-select: none;
+}
+
+/* 日期格：无边框；数字落在圆里（今天 = 强调色实心，选中 = 墨色实心）。 */
+.widget-cal-cell {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 2px 1px;
+  border: 0;
+  border-radius: var(--rad-10);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+  transition: background var(--dur-fx-fast) var(--ease-fx);
+}
+.widget-cal-cell:hover {
+  background: color-mix(in srgb, var(--surface-hover) 70%, transparent);
+}
+.widget-cal-day {
+  width: var(--cal-num);
+  height: var(--cal-num);
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 50%;
+  font-size: var(--fs-14);
+  font-weight: 550;
+  line-height: 1;
+  transition:
+    background var(--dur-fx-fast) var(--ease-fx),
+    color var(--dur-fx-fast) var(--ease-fx),
+    transform var(--dur-fx-fast) var(--ease-spring-soft);
+}
+.widget-cal-cell:active .widget-cal-day {
+  transform: scale(0.9);
+}
+.widget-cal-cell.weekend .widget-cal-day {
+  color: var(--muted);
+}
+.widget-cal-cell.adjacent {
+  opacity: 0.38;
+}
+.widget-cal-cell.selected .widget-cal-day {
+  background: var(--ink);
+  color: var(--bg);
+  font-weight: 700;
+}
+.widget-cal-cell.today .widget-cal-day {
+  background: var(--cal-today);
+  color: var(--btn-fg);
+  font-weight: 700;
+}
+.widget-cal-cell.today:not(.selected) .widget-cal-day {
+  background: color-mix(in srgb, var(--cal-today) 16%, transparent);
+  color: var(--accent-ink);
+}
+.widget-cal-lunar {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-9);
+  line-height: 1.2;
+  color: var(--muted-2);
+  transition: color var(--dur-fx-fast) var(--ease-fx);
+}
+.widget-cal-cell.has-holiday .widget-cal-lunar {
+  color: var(--accent-ink);
+}
+.widget-cal-cell.is-rest .widget-cal-lunar {
+  color: var(--success);
+}
+.widget-cal-cell.today .widget-cal-lunar,
+.widget-cal-cell.selected .widget-cal-lunar {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* 角标聚簇：休 / 事件 / 截止 / 习惯 一排小点 */
+.widget-cal-markers {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: 5px;
+}
+.widget-cal-dots {
+  display: inline-flex;
+  gap: 2px;
+  animation: cal-pop-in var(--dur-fx) var(--ease-out) backwards;
+}
+.widget-cal-dots .d,
+.widget-cal-rest-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.widget-cal-dots .d.ddl {
+  background: var(--amber);
+}
+.widget-cal-dots .d.habit,
+.widget-cal-rest-dot {
+  background: var(--success);
+}
+
+/**/
+.gd-cozy .widget-cal-grid:not(.mini) .widget-cal-cell {
+  align-items: stretch;
+  justify-content: flex-start;
+  padding: 3px 3px 2px;
+}
+.gd-cozy .widget-cal-grid:not(.mini) .widget-cal-day {
+  --cal-num: 24px;
+  align-self: flex-start;
+  font-size: var(--fs-12-5);
+}
+.gd-cozy .widget-cal-grid:not(.mini) .widget-cal-lunar {
+  position: absolute;
+  top: 8px;
+  right: 5px;
+  /* R10-P3：格宽 < 32px 时 calc(100% - 32px) 为负、max-width 整条失效，
+     农历会按无约束宽度压到日期数字上；max(0px, …) 保证退化为 0 宽 +
+     overflow:hidden 裁掉文字，而不是重叠。 */
+  max-width: max(0px, calc(100% - 32px));
+  overflow: hidden;
+}
+.gd-cozy .widget-cal-grid:not(.mini) .widget-cal-markers {
+  position: absolute;
+  bottom: 3px;
+  left: 0;
+  right: 0;
+}
+.gd-cozy .widget-cal-row.has-lanes .widget-cal-cell-events {
+  margin-top: calc(var(--lane-n, 0) * 16px);
+}
+.widget-cal-cell-events {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  margin-top: 2px;
+}
+.widget-cal-chip {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 4px;
+  border-radius: var(--rad-4);
+  background: color-mix(in srgb, var(--ev-c, var(--accent)) 14%, transparent);
+  color: color-mix(in srgb, var(--ev-c, var(--accent)) 70%, var(--ink));
+  font-size: var(--fs-9-5);
+  font-weight: 550;
+  line-height: 1.35;
+  text-align: left;
+}
+.widget-cal-chip.more {
+  background: transparent;
+  color: var(--muted-2);
+  padding-left: 2px;
+}
+
+/* 多日条：行内绝对层，7 列网格对齐日期列（周数列存在时右移 7%） */
+.widget-cal-lanes {
+  position: absolute;
+  top: 29px;
+  left: 0;
+  right: 0;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-auto-rows: 15px;
+  row-gap: 1px;
+  pointer-events: none;
+}
+.widget-cal-grid.with-week-num .widget-cal-lanes {
+  left: 7%;
+}
+.widget-cal-md {
+  min-width: 0;
+  margin: 0 2px;
+  padding: 0 5px;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--rad-4);
+  background: color-mix(in srgb, var(--ev-c, var(--accent)) 22%, transparent);
+  color: color-mix(in srgb, var(--ev-c, var(--accent)) 75%, var(--ink));
+  font-size: var(--fs-9-5);
+  font-weight: 600;
+  text-align: left;
+  pointer-events: auto;
+  cursor: pointer;
+  transition: background var(--dur-fx-fast) var(--ease-fx);
+}
+.widget-cal-md:not(.first) {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  margin-left: 0;
+}
+.widget-cal-md:hover {
+  background: color-mix(in srgb, var(--ev-c, var(--accent)) 32%, transparent);
+}
+.widget-cal-md.sub {
+  background: var(--surface-soft);
+  color: var(--muted);
+}
+.widget-cal-md-text {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 紧凑 / 微型密度 */
+.gd-compact .widget-cal-day {
+  --cal-num: 26px;
+  font-size: var(--fs-13);
+}
+.gd-micro .widget-cal-day {
+  --cal-num: 20px;
+  font-size: var(--fs-11);
+}
+.gd-micro .widget-cal-lunar,
+.gd-micro .widget-cal-cell-events {
+  display: none;
+}
+
+/* ---------- 双月 ---------- */
+.widget-cal-double {
+  flex: 1 1 0;
+  min-height: 0;
+  display: grid;
+  gap: 14px;
+}
+.widget-cal-double.cols {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.widget-cal-double.rows {
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.widget-cal-double-month {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.widget-cal-double-label {
+  margin: 0 0 4px 4px;
+  font:
+    700 var(--fs-13) / 1.2 Outfit,
+    sans-serif;
+  color: var(--ink);
+}
+.widget-cal-grid.mini .widget-cal-day {
+  --cal-num: 22px;
+  font-size: var(--fs-11);
+}
+.gd-micro .widget-cal-grid.mini .widget-cal-day {
+  --cal-num: 17px;
+  font-size: var(--fs-10);
+}
+/* ---------- 周视图：议程列表（左日期徽章 + 右事件胶囊） ---------- */
+.widget-week-list {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  scrollbar-width: none;
+  animation: cal-grid-dir var(--dur-fx-slow) var(--ease-out) backwards;
+}
+.widget-week-list::-webkit-scrollbar {
+  display: none;
+}
+.widget-week-list.den-spacious .widget-week-row {
+  flex: 1 0 auto;
+}
+.widget-week-row {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr);
+  gap: 8px;
+  padding: 6px 4px;
+  border-top: 1px solid var(--cal-hair);
+  border-radius: 0;
+  cursor: pointer;
+  transition: background var(--dur-fx-fast) var(--ease-fx);
+}
+.widget-week-row:first-child {
+  border-top-color: transparent;
+}
+.widget-week-row:hover {
+  background: color-mix(in srgb, var(--surface-hover) 70%, transparent);
+}
+.widget-week-row.selected {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.widget-week-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+.widget-week-dow {
+  font-size: var(--fs-9-5);
+  font-weight: 600;
+  color: var(--muted);
+}
+.widget-week-num {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  font:
+    650 var(--fs-15) / 1 Outfit,
+    sans-serif;
+  color: var(--ink);
+}
+.widget-week-row.weekend .widget-week-num {
+  color: var(--muted);
+}
+.widget-week-row.today .widget-week-dow {
+  color: var(--accent-ink);
+}
+.widget-week-row.today .widget-week-num {
+  background: var(--cal-today);
+  color: var(--btn-fg);
+}
+.widget-week-lunar {
+  font-size: var(--fs-8-5);
+  color: var(--muted-2);
+}
+.widget-week-day .widget-cal-rest-dot {
+  margin-top: 1px;
+}
+.widget-week-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+}
+.widget-week-empty {
+  font-size: var(--fs-10-5);
+  color: var(--muted-2);
+}
+.widget-week-ev {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 3px 7px;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--rad-6);
+  background: color-mix(in srgb, var(--ev-c, var(--accent)) 12%, transparent);
+  box-shadow: inset 3px 0 0 var(--ev-c, var(--accent));
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-10-5);
+  text-align: left;
+  transition: background var(--dur-fx-fast) var(--ease-fx);
+}
+.widget-week-ev[data-interactive]:hover {
+  background: color-mix(in srgb, var(--ev-c, var(--accent)) 20%, transparent);
+}
+.widget-week-ev.allday {
+  background: color-mix(in srgb, var(--ev-c, var(--accent)) 22%, transparent);
+  font-weight: 600;
+}
+.widget-week-ev-time {
+  flex: none;
+  color: color-mix(in srgb, var(--ev-c, var(--accent)) 65%, var(--muted));
+  font-weight: 600;
+}
+.widget-week-ev-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.widget-week-ev-repeat {
+  flex: none;
+  opacity: 0.55;
+}
+.widget-week-ev.sub {
+  --ev-c: var(--muted-2);
+  color: var(--muted);
+}
+/* 待办 = 琥珀，DDL = 危险红（同属截止类，月格圆点合并为琥珀）。 */
+.widget-week-ev.task {
+  --ev-c: var(--amber);
+}
+.widget-week-ev.ddl {
+  --ev-c: var(--danger);
+}
+.widget-week-ev.done .widget-week-ev-text {
+  text-decoration: line-through;
+  opacity: 0.55;
+}
+.widget-week-ev.habit {
+  --ev-c: var(--success);
+  color: var(--success);
+}
+button.widget-week-ev.more {
+  align-self: flex-start;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted-2);
+  font-size: var(--fs-9-5);
+  font-weight: 600;
+  cursor: pointer;
+}
+.widget-week-list.den-dense .widget-week-row {
+  grid-template-columns: 34px minmax(0, 1fr);
+  padding: 3px 4px;
+}
+.widget-week-list.den-dense .widget-week-day {
+  flex-direction: row;
+  gap: 3px;
+}
+.widget-week-list.den-dense .widget-week-num {
+  width: 20px;
+  height: 20px;
+  font-size: var(--fs-12);
+}
+.widget-week-list.den-dense .widget-week-body {
+  flex-direction: row;
+  align-items: center;
+  overflow: hidden;
+}
+/* 密集档只显当天第一条，其余收进 +N（+N 是 button，不受此规则影响）。 */
+.widget-week-list.den-dense .widget-week-body > .widget-week-ev:not(:first-of-type) {
+  display: none;
+}
+.widget-week-list.den-dense .widget-week-ev {
+  flex: 0 1 auto;
+}
+/* ---------- 日详情（日视图） ---------- */
+.widget-cal-detail {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.widget-cal-detail.is-page {
+  animation: cal-detail-page-in var(--dur-spatial-fast) var(--ease-spatial) both;
+}
+@keyframes cal-detail-page-in {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+}
+.layout-split:not(.wide-split) .widget-cal-detail {
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+}
+.layout-split.wide-split .widget-cal-detail {
+  padding-left: 12px;
+  border-left: 1px solid var(--line-soft);
+}
+/* 换天：按 --day-dir 方向滑入（0 = 原地淡入）。 */
+/* R10-P3：矮档（gd-micro，如 320×320 默认卡）详情区容不下「头部 + 周条 +
+   农历 meta + 全天区 + 时间线 + 编辑器 55%」——隐藏周条与 meta，保证时间线
+   与编辑器不叠压（日期导航仍可由头部 ←/→ 完成）。 */
+.gd-micro .widget-cal-weekstrip,
+.gd-micro .widget-cal-detail-meta {
+  display: none;
+}
+.widget-cal-detail-day {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  animation: cal-day-in var(--dur-fx-slow) var(--ease-out) both;
+}
+@keyframes cal-day-in {
+  from {
+    opacity: 0;
+    transform: translateX(calc(var(--day-dir, 0) * 14px));
+  }
+}
+.widget-cal-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.widget-cal-detail-head > button {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  border: 0;
+  border-radius: var(--rad-8);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    background var(--dur-fx-fast) var(--ease-fx),
+    color var(--dur-fx-fast) var(--ease-fx),
+    transform var(--dur-fx-xfast) var(--ease-out);
+}
+.widget-cal-detail-head > button:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+.widget-cal-detail-head > button:active {
+  transform: scale(0.9);
+}
+.widget-cal-detail-head > .widget-cal-detail-add {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent-ink);
+}
+.widget-cal-detail-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  margin-left: 2px;
+}
+.widget-cal-detail-title strong {
+  font:
+    700 var(--fs-26) / 1 Outfit,
+    sans-serif;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+.widget-cal-detail-title.is-today strong {
+  color: var(--accent-ink);
+}
+.widget-cal-detail-title span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-11);
+  font-weight: 550;
+  color: var(--muted);
+}
+
+/* 周条：星期 + 日期圆 + 农历 */
+.widget-cal-weekstrip {
+  display: grid;
+  grid-template-columns: 20px repeat(7, minmax(0, 1fr)) 20px;
+  align-items: stretch;
+  flex: none;
+}
+.widget-cal-weekstrip-nav {
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--rad-6);
+  background: transparent;
+  color: var(--muted-2);
+  cursor: pointer;
+  transition:
+    background var(--dur-fx-fast) var(--ease-fx),
+    color var(--dur-fx-fast) var(--ease-fx);
+}
+.widget-cal-weekstrip-nav:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+.widget-cal-weekstrip-day {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 3px 0;
+  border: 0;
+  border-radius: var(--rad-10);
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  transition: background var(--dur-fx-fast) var(--ease-fx);
+}
+.widget-cal-weekstrip-day:hover {
+  background: color-mix(in srgb, var(--surface-hover) 70%, transparent);
+}
+.widget-cal-weekstrip-dow {
+  font-size: var(--fs-9);
+  font-weight: 600;
+  color: var(--muted-2);
+}
+.widget-cal-weekstrip-num {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  transition:
+    background var(--dur-fx-fast) var(--ease-fx),
+    color var(--dur-fx-fast) var(--ease-fx),
+    transform var(--dur-fx-fast) var(--ease-spring-soft);
+}
+.widget-cal-weekstrip-day:active .widget-cal-weekstrip-num {
+  transform: scale(0.88);
+}
+.widget-cal-weekstrip-day.today .widget-cal-weekstrip-num,
+.widget-cal-weekstrip-day.today .widget-cal-weekstrip-dow {
+  color: var(--accent-ink);
+}
+.widget-cal-weekstrip-day.selected .widget-cal-weekstrip-num {
+  background: var(--ink);
+  color: var(--bg);
+}
+.widget-cal-weekstrip-day.selected.today .widget-cal-weekstrip-num {
+  background: var(--cal-today);
+  color: var(--btn-fg);
+}
+.widget-cal-weekstrip-lunar {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-8-5);
+  color: var(--muted-2);
+}
+.widget-cal-weekstrip-day .mark {
+  position: absolute;
+  top: 12px;
+  right: 2px;
+  font-style: normal;
+  font-size: var(--fs-8);
+  font-weight: 700;
+  line-height: 1;
+}
+.widget-cal-weekstrip-day .mark.rest {
+  color: var(--success);
+}
+.widget-cal-weekstrip-day .mark.work {
+  color: var(--danger);
+}
+
+/* 农历 / 节气 / 节假日 标签行 */
+.widget-cal-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  flex: none;
+}
+.widget-cal-detail-meta > span {
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-soft);
+  color: var(--muted);
+  font-size: var(--fs-10);
+  font-weight: 550;
+}
+.widget-cal-detail-term {
+  color: var(--accent-ink);
+}
+.widget-cal-detail-holiday.kind-rest {
+  background: color-mix(in srgb, var(--success) 14%, transparent);
+  color: var(--success);
+}
+.widget-cal-detail-holiday.kind-mem {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent-ink);
+}
+
+/* 置顶全天区 */
+.widget-cal-tl-allday {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  max-height: 72px;
+  overflow-y: auto;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.widget-cal-allday-label {
+  width: 40px;
+  flex: none;
+  font-size: var(--fs-9-5);
+  font-weight: 600;
+  color: var(--muted-2);
+  text-align: right;
+  padding-right: 4px;
+}
+.widget-cal-allday-chip {
+  --ev-c: var(--accent);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: var(--rad-6);
+  background: color-mix(in srgb, var(--ev-c) 16%, transparent);
+  color: color-mix(in srgb, var(--ev-c) 70%, var(--ink));
+  font-size: var(--fs-10-5);
+  font-weight: 600;
+  transition:
+    background var(--dur-fx-fast) var(--ease-fx),
+    box-shadow var(--dur-fx-fast) var(--ease-fx);
+}
+.widget-cal-allday-chip > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.widget-cal-allday-chip.event {
+  cursor: pointer;
+}
+.widget-cal-allday-chip.event:hover {
+  background: color-mix(in srgb, var(--ev-c) 26%, transparent);
+}
+.widget-cal-allday-chip.editing {
+  box-shadow: 0 0 0 1.5px var(--ev-c);
+}
+.widget-cal-allday-chip.task {
+  --ev-c: var(--amber);
+}
+.widget-cal-allday-chip.ddl {
+  --ev-c: var(--danger);
+}
+.widget-cal-allday-chip.ddl.done {
+  opacity: 0.55;
+  text-decoration: line-through;
+}
+.widget-cal-allday-chip.sub {
+  --ev-c: var(--muted-2);
+}
+.widget-cal-allday-chip.habit {
+  --ev-c: var(--success);
+}
+.widget-cal-allday-range {
+  flex: none;
+  font-weight: 500;
+  opacity: 0.75;
+}
+.widget-cal-task-check {
+  width: 14px;
+  height: 14px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  padding: 0;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition:
+    background var(--dur-fx-fast) var(--ease-fx),
+    color var(--dur-fx-fast) var(--ease-fx);
+}
+.widget-cal-task-check svg {
+  opacity: 0;
+  transition: opacity var(--dur-fx-fast) var(--ease-fx);
+}
+.widget-cal-task-check:hover {
+  background: var(--amber);
+  color: var(--btn-fg);
+}
+.widget-cal-task-check:hover svg {
+  opacity: 1;
+}
+/**/
+.widget-cal-task-check.ev {
+  transition:
+    background var(--dur-fx-fast) var(--ease-fx),
+    border-color var(--dur-fx-fast) var(--ease-fx),
+    color var(--dur-fx-fast) var(--ease-fx);
+}
+.widget-cal-task-check.ev:hover,
+.widget-cal-task-check.ev.checked {
+  background: var(--ev-c);
+  border-color: var(--ev-c);
+  color: var(--btn-fg);
+}
+.widget-cal-task-check.checked svg {
+  opacity: 1;
+}
+.widget-cal-allday-chip.event.done,
+.widget-cal-tl-ev.done,
+.widget-cal-chip.done {
+  opacity: 0.55;
+}
+.widget-cal-allday-chip.event.done > span,
+.widget-cal-tl-ev.done .widget-cal-tl-ev-title,
+.widget-cal-chip.done {
+  text-decoration: line-through;
+}
+.widget-cal-tl-ev .widget-cal-task-check {
+  width: 13px;
+  height: 13px;
+  margin-top: 1px;
+}
+
+/* ---------- 倒数日条 ---------- */
+.widget-cal-countdowns {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.widget-cal-countdown {
+  --ev-c: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 3px 9px;
+  border: 0;
+  border-radius: var(--rad-6);
+  background: color-mix(in srgb, var(--ev-c) 12%, transparent);
+  color: var(--muted);
+  font-size: var(--fs-10-5);
+  cursor: pointer;
+  transition: background var(--dur-fx-fast) var(--ease-fx);
+}
+.widget-cal-countdown:hover {
+  background: color-mix(in srgb, var(--ev-c) 22%, transparent);
+}
+.widget-cal-countdown svg {
+  flex: none;
+  color: var(--ev-c);
+}
+.widget-cal-countdown-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.widget-cal-countdown strong {
+  flex: none;
+  color: color-mix(in srgb, var(--ev-c) 70%, var(--ink));
+  font-weight: 700;
+}
+.widget-cal-countdown.is-past {
+  opacity: 0.6;
+}
+
+/* ---------- 搜索筛选 ---------- */
+.widget-cal-search-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+}
+.widget-cal-search-filters button {
+  padding: 2px 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--rad-6);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-10-5);
+  cursor: pointer;
+}
+.widget-cal-search-filters button.active {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent-ink);
+}
+.widget-cal-search-filters button.swatch {
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+}
+.widget-cal-search-filters button.swatch.active {
+  border-color: var(--ink);
+}
+.widget-cal-search-filters-sep {
+  width: 1px;
+  height: 12px;
+  margin: 0 2px;
+  background: var(--line-soft);
+}
+/* ---------- 时间线 ---------- */
+.widget-cal-tl-wrap {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.widget-cal-tl-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.widget-cal-tl-body {
+  --tl-hour-px: 52px;
+  position: relative;
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  height: calc(var(--tl-hours) * var(--tl-hour-px));
+  /* 刻度文字以整点线为中线（translateY(-50%)），首行上方留出半个字高。 */
+  padding: 8px 0 10px;
+  box-sizing: content-box;
+}
+.widget-cal-tl-hours {
+  position: relative;
+  display: grid;
+  grid-auto-rows: var(--tl-hour-px);
+}
+.widget-cal-tl-hours span {
+  transform: translateY(-50%);
+  padding-right: 6px;
+  font-size: var(--fs-9-5);
+  font-weight: 550;
+  color: var(--muted-2);
+  text-align: right;
+}
+/* 整点实线（canvas 背景）+ 半点虚线（::after 横向遮罩出虚线），零额外 DOM。 */
+.widget-cal-tl-canvas {
+  position: relative;
+  cursor: cell;
+  background: repeating-linear-gradient(to bottom, var(--cal-hair) 0 1px, transparent 1px var(--tl-hour-px));
+}
+.widget-cal-tl-canvas::after {
+  content: "";
+  position: absolute;
+  inset: calc(var(--tl-hour-px) / 2) 0 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--line) 45%, transparent) 0 1px,
+    transparent 1px var(--tl-hour-px)
+  );
+  -webkit-mask: repeating-linear-gradient(to right, #000 0 3px, transparent 3px 6px);
+  mask: repeating-linear-gradient(to right, #000 0 3px, transparent 3px 6px);
+}
+.widget-cal-tl-canvas.sweeping {
+  cursor: ns-resize;
+}
+.widget-cal-tl-hint {
+  position: absolute;
+  top: 46%;
+  left: 40px;
+  right: 0;
+  z-index: 1;
+  transform: translateY(-50%);
+  font-size: var(--fs-11);
+  color: var(--muted-2);
+  text-align: center;
+  pointer-events: none;
+}
+
+/* 当前时刻：红点 + 红线 + 时刻胶囊 */
+.widget-cal-tl-now {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 3;
+  height: 0;
+  border-top: 1.5px solid var(--danger);
+  pointer-events: none;
+}
+.widget-cal-tl-now::before {
+  content: "";
+  position: absolute;
+  top: -5px;
+  left: -4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+}
+.widget-cal-tl-now-time {
+  position: absolute;
+  top: -8px;
+  /* R10-P3：-44px 会把胶囊左缘伸到 tl-body 外 4px（hours 列宽 40px），
+     滚动容器 overflow-x 计算为 auto 后左侧溢出不可达、直接被裁。 */
+  left: -40px;
+  padding: 1px 4px;
+  border-radius: var(--radius-pill);
+  background: var(--danger);
+  color: #fff;
+  font-size: var(--fs-9);
+  font-weight: 700;
+}
+
+/* 事件块：色调底 + 左色条（--ev-c） */
+.widget-cal-tl-ev {
+  --ev-c: var(--accent);
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  align-items: flex-start;
+  gap: 3px;
+  min-width: 0;
+  padding: 3px 6px 3px 8px;
+  overflow: hidden;
+  border-radius: var(--rad-6);
+  background: color-mix(in srgb, var(--ev-c) 18%, var(--paper-solid));
+  box-shadow: inset 3px 0 0 var(--ev-c);
+  color: color-mix(in srgb, var(--ev-c) 55%, var(--ink));
+  font-size: var(--fs-10-5);
+  user-select: none;
+  animation: cal-pop-in var(--dur-fx) var(--ease-out) backwards;
+  transition:
+    box-shadow var(--dur-fx-fast) var(--ease-fx),
+    transform var(--dur-fx-fast) var(--ease-out),
+    opacity var(--dur-fx-fast) var(--ease-fx);
+}
+.widget-cal-tl-ev.event {
+  cursor: pointer;
+}
+.widget-cal-tl-ev.grabbable {
+  cursor: grab;
+}
+.widget-cal-tl-ev:hover {
+  box-shadow:
+    inset 3px 0 0 var(--ev-c),
+    0 2px 8px color-mix(in srgb, var(--ev-c) 22%, transparent);
+}
+.widget-cal-tl-ev.editing {
+  box-shadow:
+    inset 3px 0 0 var(--ev-c),
+    0 0 0 1.5px var(--ev-c);
+}
+.widget-cal-tl-ev.dragging {
+  z-index: 4;
+  cursor: grabbing;
+  opacity: 0.92;
+  transform: scale(1.02);
+  box-shadow:
+    inset 3px 0 0 var(--ev-c),
+    var(--shadow);
+}
+.widget-cal-tl-ev.sub {
+  --ev-c: var(--muted-2);
+}
+.widget-cal-tl-ev.short {
+  align-items: center;
+  padding-block: 0;
+}
+.widget-cal-tl-ev-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.widget-cal-tl-ev-time {
+  font-size: var(--fs-9-5);
+  font-weight: 600;
+  opacity: 0.8;
+}
+.widget-cal-tl-ev-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 650;
+  color: color-mix(in srgb, var(--ev-c) 40%, var(--ink));
+}
+.widget-cal-tl-ev-loc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-9-5);
+  opacity: 0.75;
+}
+.widget-cal-tl-ev-repeat {
+  flex: none;
+  margin-top: 2px;
+  opacity: 0.55;
+}
+.widget-cal-tl-ev-del {
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity var(--dur-fx-fast) var(--ease-fx),
+    background var(--dur-fx-fast) var(--ease-fx),
+    color var(--dur-fx-fast) var(--ease-fx);
+}
+.widget-cal-tl-ev:hover .widget-cal-tl-ev-del,
+.widget-cal-tl-ev:focus-within .widget-cal-tl-ev-del,
+.widget-cal-allday-chip:hover .widget-cal-tl-ev-del,
+.widget-cal-allday-chip:focus-within .widget-cal-tl-ev-del {
+  opacity: 0.8;
+}
+.widget-cal-tl-ev-del:hover {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.widget-cal-tl-ev-resize {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 7px;
+  cursor: ns-resize;
+}
+.widget-cal-tl-ev-resize::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  width: 16px;
+  height: 3px;
+  margin-left: -8px;
+  border-radius: var(--radius-pill);
+  background: var(--ev-c);
+  opacity: 0;
+  transition: opacity var(--dur-fx-fast) var(--ease-fx);
+}
+.widget-cal-tl-ev:hover .widget-cal-tl-ev-resize::after {
+  opacity: 0.6;
+}
+/* 框选创建的幽灵块 */
+.widget-cal-tl-ghost {
+  position: absolute;
+  left: 0;
+  right: 3px;
+  z-index: 3;
+  padding: 3px 8px;
+  border: 1.5px dashed var(--accent);
+  border-radius: var(--rad-6);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent-ink);
+  font-size: var(--fs-10);
+  font-weight: 700;
+  pointer-events: none;
+}
+
+/* ---------- 删除确认（底部 sheet）/ 撤销条（浮动 toast） ---------- */
+.widget-cal-delmenu {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--rad-14);
+  background: var(--cal-pop-bg);
+  backdrop-filter: blur(var(--blur, 20px)) saturate(1.4);
+  box-shadow: 0 -6px 26px rgba(0, 0, 0, 0.14);
+  animation: cal-sheet-in var(--dur-spatial-fast) var(--ease-spatial) both;
+}
+@keyframes cal-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+.widget-cal-delmenu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.widget-cal-delmenu-label {
+  font-size: var(--fs-12);
+  font-weight: 700;
+  color: var(--ink);
+}
+.widget-cal-delmenu-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.widget-cal-delmenu button {
+  flex: 1 1 auto;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--rad-9);
+  background: var(--surface-soft);
+  color: var(--ink);
+  font-size: var(--fs-11);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background var(--dur-fx-fast) var(--ease-fx),
+    color var(--dur-fx-fast) var(--ease-fx);
+}
+.widget-cal-delmenu button:hover {
+  background: var(--surface-hover);
+}
+.widget-cal-delmenu button.danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.widget-cal-delmenu button.danger:hover {
+  background: var(--danger);
+  color: #fff;
+}
+.widget-cal-delmenu button.ghost {
+  background: transparent;
+  color: var(--muted);
+}
+.widget-cal-delmenu .widget-cal-delmenu-close {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted-2);
+}
+.widget-cal-undo {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 20px);
+  padding: 6px 6px 6px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--ink);
+  color: var(--bg);
+  /* R10-P3：主题化阴影——硬编码黑色在暗主题下不可见，「浮起」反馈消失。 */
+  box-shadow: var(--shadow);
+  font-size: var(--fs-11);
+  transform: translateX(-50%);
+  animation: cal-toast-in var(--dur-spatial-fast) var(--ease-spatial) both;
+}
+@keyframes cal-toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 12px) scale(0.96);
+  }
+}
+.widget-cal-undo span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.widget-cal-undo button {
+  flex: none;
+  padding: 3px 10px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--bg) 18%, transparent);
+  color: inherit;
+  font-size: var(--fs-11);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* ---------- 焦点可见性 / 触屏 / 窄卡 / 减弱动效 ---------- */
+.widget-calendar :is(button, [role="button"]):focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
+  outline-offset: 1px;
+}
+.widget-calendar .widget-cal-cell:focus-visible {
+  outline-offset: -2px;
+}
+@media (pointer: coarse) {
+  .widget-cal-actions > button,
+  .widget-cal-nav > button,
+  .widget-cal-detail-head > button {
+    min-width: 32px;
+    min-height: 32px;
+  }
+  .widget-cal-tl-ev-del {
+    opacity: 0.8;
+  }
+}
+@media (max-width: 360px) {
+  .widget-cal-title-main,
+  .widget-cal-title-year {
+    font-size: var(--fs-17);
+  }
+  .widget-cal-actions > .widget-cal-today {
+    padding: 0 8px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .widget-calendar *,
+  .widget-calendar *::before,
+  .widget-calendar *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+html[data-reduce-motion="1"] .widget-calendar *,
+html[data-reduce-motion="1"] .widget-calendar *::before,
+html[data-reduce-motion="1"] .widget-calendar *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+/* === 事件编辑弹层（时间行 / 文本行分行；自研时间输入；全天开关） === */
+.widget-cal-pop-add {
+  display: flex;
+  flex: none;
+  min-height: 0;
+  /* 空间管理：编辑器（含展开的高级区）最多占详情区 55%，超出内部滚动——
+     此前无上限，高级区展开会把时间线挤到 0 高。 */
+  max-height: 55%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  /* 四周留 3px：滚动容器会裁掉输入框 3px 焦点光环。 */
+  padding: 8px 3px 3px;
+  margin: 0 -3px;
+  border-top: 1px solid var(--line-soft);
+}
+.widget-cal-pop-add form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+.widget-cal-pop-time-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.widget-cal-pop-add-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.widget-cal-pop-add-row input[type="text"],
+.widget-cal-pop-add-row > input:not([type]) {
+  flex: 1;
+  min-width: 0;
+}
+.widget-cal-pop-add input {
+  border: 1px solid var(--line);
+  background: var(--paper-soft);
+  color: var(--ink);
+  border-radius: var(--radius-ctl);
+  padding: 6px 8px;
+  font-size: var(--fs-12);
+  outline: none;
+  transition:
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    box-shadow var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.widget-cal-pop-add input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.widget-cal-pop-add input::placeholder {
+  color: var(--muted-2);
+}
+.widget-cal-pop-add button[type="submit"],
+.widget-cal-pop-add .widget-cal-add-cancel {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--radius-ctl);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  flex: none;
+  transition:
+    filter var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-fast, 0.15s) var(--ease-out);
+}
+.widget-cal-pop-add button[type="submit"] {
+  background: var(--accent);
+  color: var(--btn-fg);
+}
+.widget-cal-pop-add button[type="submit"]:hover {
+  filter: brightness(1.08);
+}
+.widget-cal-add-cancel {
+  background: var(--surface-soft);
+  color: var(--muted);
+  /* color-hop 契约：hover 改 background/color，基类自带过渡。 */
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.widget-cal-add-cancel:hover {
+  color: var(--ink);
+  background: var(--surface-hover);
+}
+
+/* 自研时间输入：[HH]:[MM] 连体胶囊 */
+.widget-cal-timef {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ctl);
+  background: var(--paper-soft);
+  /* color-hop 契约：focus-within 改 border/box-shadow，基类过渡需含两者。 */
+  transition:
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    box-shadow var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.widget-cal-timef:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.widget-cal-timef input {
+  width: 22px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  outline: none;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+.widget-cal-timef input::-webkit-outer-spin-button,
+.widget-cal-timef input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.widget-cal-timef i {
+  font-style: normal;
+  color: var(--muted-2);
+  font-size: var(--fs-11);
+}
+.widget-cal-pop-add-sep {
+  color: var(--muted-2);
+  font-size: var(--fs-11);
+  flex: none;
+}
+/* 全天开关 */
+.widget-cal-allday-toggle {
+  margin-left: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ctl);
+  background: var(--paper-soft);
+  color: var(--muted);
+  font-size: var(--fs-11);
+  font-weight: 600;
+  padding: 5px 12px;
+  cursor: pointer;
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.widget-cal-allday-toggle.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--btn-fg);
+}
+.widget-cal-span-field {
+  gap: 5px;
+}
+.widget-cal-pop-add .widget-cal-adv-toggle {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-ctl);
+  background: var(--surface-soft);
+  color: var(--muted);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  flex: none;
+  transition:
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.widget-cal-pop-add .widget-cal-adv-toggle:hover {
+  color: var(--ink);
+  background: var(--surface-hover);
+}
+.widget-cal-adv-toggle svg {
+  transition: transform var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.widget-cal-adv-toggle svg.open {
+  transform: rotate(180deg);
+}
+
+/* 高级选项区 */
+.widget-cal-pop-adv-wrap {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  /* layout-anim: ok 日历高级区 0fr→1fr 折叠（动态内容高度） */
+  transition:
+    grid-template-rows var(--dur-fx-slow, 0.3s) var(--ease-out),
+    opacity var(--dur-fx-slow, 0.3s) var(--ease-out);
+}
+.widget-cal-pop-adv-wrap.open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.widget-cal-pop-adv-clip {
+  overflow: hidden;
+  min-height: 0;
+}
+/* 高级区：标签 | 控件 两列对齐（原 flex-wrap 在窄卡下标签与控件错行交叠）。 */
+.widget-cal-pop-adv {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 7px 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-ctl);
+  background: var(--surface-soft);
+}
+.widget-cal-pop-adv > .widget-cal-adv-repeat-extra {
+  grid-column: 2;
+}
+.widget-cal-adv-label {
+  font-size: var(--fs-10);
+  color: var(--muted);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+.widget-cal-adv-colors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.widget-cal-adv-colors button {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  padding: 0;
+  cursor: pointer;
+  transition:
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    box-shadow var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.widget-cal-adv-colors button:hover {
+  transform: scale(1.15);
+}
+.widget-cal-adv-colors button.active {
+  border-color: var(--paper-solid, #fff);
+  box-shadow: 0 0 0 1.5px var(--accent);
+}
+.widget-cal-adv-colors button:not([style]) {
+  background: var(--paper-soft);
+  border: 1px solid var(--line);
+}
+.widget-cal-adv-seg {
+  display: flex;
+  flex-wrap: wrap;
+  justify-self: start;
+  max-width: 100%;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-ctl);
+  background: var(--paper-soft);
+  border: 1px solid var(--line-soft);
+}
+.widget-cal-adv-seg button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-11);
+  padding: 3px 8px;
+  border-radius: calc(var(--radius-ctl) - 2px);
+  cursor: pointer;
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.widget-cal-adv-seg button:hover {
+  color: var(--ink);
+}
+.widget-cal-adv-seg button.active {
+  background: var(--accent);
+  color: var(--btn-fg);
+  font-weight: 600;
+}
+.widget-cal-adv-repeat-extra {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.widget-cal-adv-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-11);
+  color: var(--muted);
+}
+.widget-cal-adv-inline input[type="number"] {
+  width: 48px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-6);
+  background: var(--surface-soft);
+  color: var(--ink);
+  font-size: var(--fs-12);
+  text-align: center;
+  padding: 2px 3px;
+  outline: none;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+.widget-cal-adv-inline input[type="number"]::-webkit-outer-spin-button,
+.widget-cal-adv-inline input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.widget-cal-adv-inline input[type="date"] {
+  border: 1px solid var(--line);
+  border-radius: var(--rad-6);
+  background: var(--surface-soft);
+  color: var(--ink);
+  font-size: var(--fs-11);
+  padding: 2px 4px;
+  outline: none;
+}
+.widget-cal-adv-inline input:focus {
+  border-color: var(--accent);
+}
+.widget-cal-adv-clear {
+  border: 0;
+  background: transparent;
+  color: var(--muted-2);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  padding: 2px;
+  border-radius: var(--rad-6);
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.widget-cal-adv-clear:hover {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+.widget-cal-adv-input {
+  border: 1px solid var(--line);
+  border-radius: var(--rad-6);
+  background: var(--surface-soft);
+  color: var(--ink);
+  font-size: var(--fs-12);
+  padding: 4px 8px;
+  outline: none;
+  width: 100%;
+  box-sizing: border-box;
+  transition: border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.widget-cal-adv-input:focus {
+  border-color: var(--accent);
+}
+.widget-cal-adv-input::placeholder {
+  color: var(--muted-2);
+}
+
+/* 编辑范围（重复事件：整个系列 / 仅此日） */
+.widget-cal-scope-row {
+  display: flex;
+  gap: 4px;
+}
+.widget-cal-scope-row button {
+  border: 1px solid var(--line);
+  border-radius: var(--rad-8);
+  background: var(--surface-soft);
+  color: var(--muted);
+  font-size: var(--fs-11);
+  font-weight: 500;
+  padding: 3px 10px;
+  cursor: pointer;
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.widget-cal-scope-row button.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--btn-fg);
+  font-weight: 600;
+}

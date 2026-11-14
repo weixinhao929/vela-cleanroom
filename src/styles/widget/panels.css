@@ -1,0 +1,1813 @@
+/**
+ * 蓝牙、便签、系统/硬件监控、日历、天气。
+ * 便签正文的 .md-* 已抽到 styles/mini-md.css（随 mini-md 组件加载）。
+ *
+ * R4 分层：component 层 / 桌面层窗口专属（设置窗不加载）。本片原属
+ * styles/widget.css 第 5011–6733 行，按分节注释切出。
+ *
+ * ⚠ 分片顺序参与层叠：聚合器 styles/widget.css 的 @import 顺序必须保持
+ *   shell.css → clock.css → shortcut.css → tools.css → panels.css → cards.css → timetable.css → chrome.css
+ *   同权重选择器的先后胜负依赖它（check-css-layers 守门）。
+ */
+
+/* === 蓝牙 === */
+.bt {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  /* 卡片拉高时内容堆在顶部会把空白全留在下方：给容器定高并居中，
+     设备环仍保持视觉主体。 */
+  height: 100%;
+  min-height: 0;
+}
+/* ---- 蓝牙设备 · 尺寸自适应 ----
+   环形设备卡是固定直径的：紧凑档收一档节奏与环内留白，避免 240×220 的
+   最小尺寸下环与列表互相挤压。 */
+:is(.widget-card, .widget-group-body)[data-compact="true"] .bt {
+  gap: 7px;
+}
+:is(.widget-card, .widget-group-body)[data-compact="true"] .bt-list {
+  gap: 8px;
+}
+.bt-full {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+.bt-refresh-float {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 5;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--line);
+  background: var(--paper-solid);
+  color: var(--muted);
+  border-radius: var(--rad-7);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  transition:
+    opacity var(--dur-fx, 0.2s) var(--ease-fx, ease),
+    color var(--dur-fx, 0.2s) var(--ease-fx, ease),
+    border-color var(--dur-fx, 0.2s) var(--ease-fx, ease);
+}
+
+.bt-refresh-float svg,
+.habit-del svg {
+  display: block;
+}
+.bt-full:hover .bt-refresh-float {
+  opacity: 1;
+}
+.bt-refresh-float:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+.bt-refresh-float.done {
+  color: var(--accent);
+  border-color: var(--accent);
+  opacity: 1;
+}
+.bt-scroll {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-content: center;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+}
+.bt-scroll::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+/* X-18（第五轮审查修复）：.bt-refresh 基类族（base/:hover/:active/.done 共 4 条
+   + .bt-refresh svg 复合成员，~40 行）删除——蓝牙改环形布局后仅存
+   .bt-refresh-float，基类全语料 0 引用（第四轮删批误判存活；Q-26a 的
+   bt-${layout} 前缀构造器豁免使整个 bt-* 族对门禁不可见，X-20 收口）。 */
+
+.spin {
+  animation: spin var(--dur-spinner, 1s) linear infinite;
+  will-change: transform; /* keep-will-change: infinite 加载旋转 */
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+/* 电池圆环布局：flex wrap */
+.bt-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: center;
+}
+
+.bt-list {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.bt-ring-wrap {
+  position: relative;
+  cursor: pointer;
+  flex-shrink: 0;
+  animation: bt-ring-in var(--dur-fx-slow, 0.3s) var(--ease-out) backwards;
+}
+@keyframes bt-ring-in {
+  from {
+    opacity: 0;
+    transform: scale(0.85) translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.bt-ring-wrap:hover {
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 45%, transparent));
+}
+.bt-ring-wrap:hover .bt-ring-name {
+  color: var(--ink);
+}
+/* SVG 圆环 */
+.bt-ring {
+  display: block;
+}
+
+.bt-ring-icon {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  color: var(--ink);
+}
+.bt-ring-icon svg {
+  color: var(--ink);
+  transform-box: fill-box;
+  transform-origin: center;
+  transition:
+    color var(--dur-fx, 0.2s) var(--ease-fx, ease),
+    transform var(--anim-dur, 0.25s) var(--ease-out);
+}
+
+.bt-ring-battery {
+  position: absolute;
+  left: 50%;
+  bottom: -2px;
+  transform: translateX(-50%);
+  font-size: var(--fs-10);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background: var(--paper-solid);
+  padding: 0 4px;
+  border-radius: var(--rad-5);
+  line-height: 1.4;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.bt-ring-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.bt-ring-name {
+  transition: color var(--dur-fx) var(--ease-fx);
+  max-width: 76px;
+  font-size: var(--fs-10);
+  color: var(--muted);
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bt-tooltip {
+  position: fixed;
+  z-index: var(--z-widget-tooltip);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 12px;
+  border-radius: var(--rad-10);
+  background: var(--paper-solid);
+  border: 1px solid var(--line);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(180%);
+  backdrop-filter: blur(var(--glass-blur)) saturate(180%);
+  pointer-events: none;
+  animation: bt-tooltip-in var(--dur-fx-fast, 0.15s) var(--ease-out) both;
+}
+@keyframes bt-tooltip-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.bt-tooltip-name {
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.bt-tooltip-type {
+  font-size: var(--fs-10);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.bt-tooltip-battery {
+  font-size: var(--fs-11);
+  color: var(--accent);
+  font-weight: 600;
+}
+/* === 便签 === */
+.widget-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+}
+
+/* ---- 便签 · 尺寸自适应 ----
+   列表（.widget-notes-list）已是 flex:1。此处收紧紧凑档的区块节奏与单条
+   便签内边距：便签是逐条阅读的内容，行内留白可以短，但字号不降。 */
+:is(.widget-card, .widget-group-body)[data-compact="true"] .widget-notes {
+  gap: 6px;
+}
+:is(.widget-card, .widget-group-body)[data-compact="true"] .widget-note {
+  padding: 6px 8px 6px 12px;
+  gap: 4px;
+}
+:is(.widget-card, .widget-group-body)[data-compact="true"] .widget-notes-toolbar {
+  gap: 3px;
+}
+/* 极小档：搜索框收到 28px，腾出一行便签的位置 */
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .widget-notes-search {
+  padding: 4px 8px;
+}
+.widget-notes-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--line);
+  background: var(--paper-soft);
+  border-radius: var(--rad-10);
+  padding: 6px 10px;
+  color: var(--muted);
+}
+.widget-notes-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  outline: 0;
+  color: var(--ink);
+  font-size: var(--fs-12);
+}
+.widget-notes-search input::placeholder {
+  color: var(--muted-2);
+}
+.widget-notes-search-clear {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  padding: 2px;
+  transition:
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-fast, 0.15s) var(--ease-out);
+}
+.widget-notes-search-clear:hover {
+  color: var(--ink);
+}
+
+.widget-notes-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.widget-notes-tag {
+  border: 1px solid var(--line-soft);
+  background: var(--paper-solid);
+  color: var(--muted);
+  font-size: var(--fs-10-5);
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition:
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    box-shadow var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.widget-notes-tag:hover {
+  color: var(--accent-ink);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.widget-notes-tag.active {
+  color: var(--btn-fg);
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  border-color: transparent;
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+/* 便签正文 Markdown 元素（.md-*）已随 R4 分层抽到 src/styles/mini-md.css：
+   由 src/lib/mini-md.tsx 自带导入，设置窗更新页与桌面便签共用同一份。 */
+
+.widget-notes-input {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+}
+.widget-notes-input textarea {
+  flex: 1;
+  min-width: 0;
+  resize: none;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  border-radius: var(--rad-11);
+  padding: 8px 12px;
+  font-size: var(--fs-12);
+  line-height: 1.5;
+  font-family: inherit;
+  outline: none;
+  transition:
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    box-shadow var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.widget-notes-input textarea::placeholder {
+  color: var(--muted-2);
+}
+.widget-notes-input textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.widget-notes-input button {
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--line);
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  color: var(--btn-fg);
+  border-radius: var(--rad-11);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition:
+    filter var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out),
+    box-shadow var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+.widget-notes-input button:hover {
+  filter: brightness(1.08);
+}
+.widget-notes-input button:active {
+  transform: scale(0.95);
+}
+.widget-notes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow: auto;
+  flex: 1;
+}
+
+.widget-skeleton {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--paper-soft, rgba(255, 255, 255, 0.04));
+}
+/* 扫光高亮放在 ::after 上用 translateX 位移（合成器路径）：旧版动
+   background-position 每帧重绘整块骨架。延迟经 --sd 注入（伪元素收不到
+   内联 animation-delay），行间错落由 TSX 设 style={{ "--sd": ... }}。 */
+.widget-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    115deg,
+    transparent 30%,
+    var(--line-soft, rgba(255, 255, 255, 0.09)) 50%,
+    transparent 70%
+  );
+  transform: translateX(-100%);
+  /* 1.4s 循环贴近 ui-ux 规范的 skeleton 1200-1600ms sine.inOut 档。 */
+  animation: widget-skeleton-sweep 1.4s ease-in-out infinite;
+  animation-delay: var(--sd, 0s);
+}
+@keyframes widget-skeleton-sweep {
+  to {
+    transform: translateX(100%);
+  }
+}
+html[data-reduce-motion="1"] .widget-skeleton::after {
+  animation: none;
+}
+
+.widget-list-more {
+  padding: 6px 0 2px;
+  text-align: center;
+  font-size: var(--fs-10-5);
+  color: var(--muted-2, var(--muted));
+  letter-spacing: 0.02em;
+}
+.widget-note {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px 8px 14px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--paper-solid);
+  transition:
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    box-shadow var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+  animation: note-in var(--dur-fx, 0.2s) var(--ease-out) backwards;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 86px;
+}
+.widget-note {
+  animation-delay: calc(min(var(--sti, 0), 12) * var(--anim-dur) * 0.12);
+}
+/* 旧版在 hover 挂 will-change: transform，但 hover 只变 border/box-shadow、
+   从不 transform——现建合成层又销毁纯增抖动与显存开销，已删除。 */
+.widget-note::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: var(--rad-3);
+  background: linear-gradient(180deg, var(--accent), color-mix(in srgb, var(--accent) 35%, transparent));
+  opacity: 0.75;
+}
+@keyframes note-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.widget-note:hover {
+  border-color: var(--line);
+  box-shadow:
+    0 4px 14px color-mix(in srgb, var(--line) 40%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--ink) 8%, transparent);
+}
+.widget-note-text {
+  font-size: var(--fs-13);
+  color: var(--ink);
+  line-height: 1.5;
+  word-break: break-word;
+  white-space: pre-wrap;
+  max-height: 96px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(180deg, #000 78%, transparent);
+  mask-image: linear-gradient(180deg, #000 78%, transparent);
+}
+.widget-note-meta {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.widget-note-time {
+  font-size: var(--fs-10);
+  color: var(--muted);
+  margin-right: auto;
+  font-variant-numeric: tabular-nums;
+}
+.widget-note-btn {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  padding: 3px;
+  border-radius: var(--rad-6);
+  transition:
+    color var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease),
+    background var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.widget-note-btn:hover {
+  color: var(--ink);
+  background: var(--surface-soft);
+}
+.widget-note-btn:active {
+  transform: scale(0.9);
+}
+.widget-note-btn.copied {
+  color: var(--accent);
+}
+.widget-note-btn.pinned {
+  color: var(--amber);
+}
+.widget-note.custom-pinned {
+  border-color: color-mix(in srgb, var(--accent) 22%, transparent);
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+/* .widget-note.confirm 死样式已删除（TSX 无引用，两段式确认走 useConfirmAction） */
+.widget-note-btn.danger:hover {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+.widget-note-edit {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+  align-items: stretch;
+}
+.widget-note-edit textarea {
+  flex: 1;
+  min-width: 0;
+  resize: none;
+  border: 1px solid var(--accent);
+  background: var(--paper-soft);
+  color: var(--ink);
+  border-radius: var(--radius-ctl);
+  padding: 6px 8px;
+  font-size: var(--fs-12);
+  line-height: 1.5;
+  font-family: inherit;
+  outline: none;
+}
+.widget-note-edit button {
+  width: 28px;
+  border: 0;
+  background: var(--accent);
+  color: var(--btn-fg);
+  border-radius: var(--radius-ctl);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition:
+    filter var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.widget-note-edit button:hover {
+  filter: brightness(1.08);
+}
+.widget-note-edit button:active {
+  transform: scale(0.94);
+}
+.widget-notes-meta {
+  font-size: var(--fs-10);
+  color: var(--muted-2);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.widget-notes-undo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: var(--radius-ctl);
+  background: color-mix(in srgb, var(--danger-soft, var(--danger)) 35%, transparent);
+  color: var(--ink);
+  font-size: var(--fs-11);
+  animation: file-row-in var(--dur-fx, 0.2s) var(--ease-fx, ease) both;
+}
+.widget-notes-undo button {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-weight: 600;
+  font-size: var(--fs-11);
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: var(--rad-6);
+}
+.widget-notes-undo button:hover {
+  text-decoration: underline;
+}
+
+.widget-note[data-color] {
+  padding-left: 14px;
+}
+/* 颜色单一来源：hex 定义在 TSX NOTE_COLORS，经 style 注入 --note-accent；
+   data-color 仅保留作兼容标记，此处消费注入值并回退默认 accent。 */
+.widget-note[data-color]::before {
+  background: linear-gradient(
+    180deg,
+    var(--note-accent, var(--accent)),
+    color-mix(in srgb, var(--note-accent, var(--accent)) 35%, transparent)
+  );
+}
+.widget-note[data-color] {
+  background: color-mix(in srgb, var(--note-accent, var(--accent)) 5%, var(--paper-solid));
+  border-color: color-mix(in srgb, var(--note-accent, var(--accent)) 25%, var(--line-soft));
+}
+.widget-note-palette {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 7px;
+  border-radius: var(--radius-ctl);
+  background: var(--paper-solid);
+  border: 1px solid var(--line);
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--ink) 12%, transparent);
+  align-self: flex-start;
+  transform-origin: bottom left;
+  animation: note-in var(--dur-fx-fast, 0.15s) var(--ease-out) backwards;
+}
+.widget-note-swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--ink) 15%, transparent);
+  background: var(--swatch, var(--accent));
+  cursor: pointer;
+  padding: 0;
+  transition:
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out),
+    box-shadow var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease);
+}
+.widget-note-swatch:hover {
+  transform: scale(1.18);
+}
+.widget-note-swatch.active {
+  box-shadow:
+    0 0 0 2px var(--paper-solid),
+    0 0 0 4px var(--swatch, var(--accent));
+}
+.widget-note-swatch.none {
+  background: var(--paper-solid);
+  position: relative;
+}
+.widget-note-swatch.none::after {
+  content: "×";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: var(--fs-12);
+  line-height: 1;
+}
+
+.widget-note[draggable="true"] {
+  cursor: grab;
+}
+.widget-note[draggable="true"]:active {
+  cursor: grabbing;
+}
+.widget-note-drag {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  color: var(--muted-3, var(--muted));
+  opacity: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  transition: opacity var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.widget-note:hover .widget-note-drag {
+  opacity: 0.55;
+}
+.widget-note.drag-over {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.widget-notes-drag-hint {
+  font-size: var(--fs-10);
+  color: var(--muted-2);
+  padding: 0 2px;
+}
+
+.widget-notes-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+}
+.widget-notes-tool {
+  position: relative;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line-soft);
+  background: transparent;
+  color: var(--muted);
+  border-radius: var(--radius-ctl);
+  width: 26px;
+  height: 24px;
+  cursor: pointer;
+  transition:
+    color var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease),
+    border-color var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease),
+    background var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease);
+}
+.widget-notes-tool:hover,
+.widget-notes-tool.active {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--surface-soft);
+}
+.widget-notes-tool-badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
+  border-radius: var(--rad-7);
+  background: var(--danger);
+  color: var(--on-danger, #fff);
+  font-size: var(--fs-9);
+  line-height: 13px;
+  text-align: center;
+  font-family: Outfit, sans-serif;
+}
+.widget-notes-toolbar .widget-notes-meta {
+  flex: 1;
+}
+.widget-notes-trash {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+  padding: 7px 8px;
+  border: 1px dashed var(--line);
+  border-radius: var(--rad-10);
+  animation: note-in var(--dur-fx, 0.2s) var(--ease-out) backwards;
+}
+.widget-notes-trash-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--fs-11);
+  color: var(--muted);
+}
+.widget-notes-trash-head button {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--danger);
+  font-size: var(--fs-10-5);
+  border-radius: var(--rad-7);
+  padding: 2px 7px;
+  cursor: pointer;
+}
+.widget-notes-trash-head button:hover {
+  border-color: var(--danger);
+}
+.widget-notes-trash-empty {
+  font-size: var(--fs-10-5);
+  color: var(--muted-2);
+  text-align: center;
+  padding: 4px 0;
+}
+.widget-notes-trash-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.widget-notes-trash-text {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-11);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.widget-notes-trash-row button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  padding: 3px;
+  border-radius: var(--rad-6);
+}
+.widget-notes-trash-row button:hover {
+  color: var(--accent);
+  background: var(--surface-soft);
+}
+.widget-notes-trash-row button.danger:hover {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+/* 两段式确认武装态：清空按钮与单条彻底删除按钮标红。 */
+.widget-notes-trash-head button.confirming,
+.widget-notes-trash-row button.confirming {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.quick-note {
+  /* F10-04（连带，P1-12 把本文件装进速记窗后生效）：整窗高不能写 100vh——
+     vh 不随 html{zoom} 折算，zoom 160% 时这个盒子渲染成 1.6 倍窗高，底部
+     「保存/关闭」提示整条落出窗口。fixed;inset:0 直接取布局视口（= 真实窗口
+     客户区），zoom 1 下与 100vh 等价。 */
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px 12px;
+  background: var(--paper-solid);
+  color: var(--ink);
+  /* 进出场（H1）：窗口由 Rust visible(false) 创建、前端就绪握手后显示，
+     入场动画因此真正可见；关闭前播退场再销毁窗口，对齐命令面板节奏。 */
+  animation: quick-note-in var(--dur-fx, 0.2s) var(--ease-out) both;
+}
+.quick-note.is-closing {
+  pointer-events: none;
+  animation: quick-note-out var(--dur-fx-xfast, 0.12s) var(--ease-in) forwards;
+}
+/* F10-04 同源余项：global.css 的 body{min-height:100vh} 也一样不随 zoom 折算，
+   速记窗在 zoom>100% 时会被撑出 1.6 屏的可滚动高度（惰性 3px 滚动条）。本片
+   只进桌面层窗与速记窗，而 .quick-note 只在速记窗渲染——:has() 精确到该窗，
+   桌面层窗不受影响。 */
+body:has(.quick-note) {
+  min-height: 0;
+}
+@keyframes quick-note-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes quick-note-out {
+  to {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+}
+html[data-reduce-motion="1"] .quick-note {
+  animation: none;
+}
+/* 保存成功对勾：一次性弹性放大（springCheck 同语言；reduce-motion 由全局压时长兜底）。
+   时长与 QuickNoteView 的关窗延时同源（animDurations().fxMs，标准档 200ms）。 */
+.quick-note-check {
+  animation: quick-note-check-pop var(--dur-fx, 0.2s) var(--ease-spring) both;
+}
+@keyframes quick-note-check-pop {
+  0% {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.18);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+.quick-note-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--ink);
+}
+.quick-note-kbd {
+  font-size: var(--fs-10);
+  font-weight: 400;
+  color: var(--muted);
+}
+.quick-note textarea {
+  flex: 1;
+  resize: none;
+  min-height: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-10);
+  background: var(--paper-soft);
+  color: var(--ink);
+  padding: 9px 11px;
+  font-size: var(--fs-13);
+  line-height: 1.55;
+  font-family: inherit;
+  outline: none;
+  transition: border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.quick-note textarea:focus {
+  border-color: var(--accent);
+}
+.quick-note-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.quick-note-target {
+  font-size: var(--fs-10);
+  color: var(--muted-2);
+}
+.quick-note-error {
+  color: var(--danger);
+}
+.quick-note-foot button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  background: var(--accent);
+  color: var(--btn-fg);
+  border-radius: var(--rad-9);
+  padding: 6px 14px;
+  font-size: var(--fs-12);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    filter var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out),
+    opacity var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.quick-note-foot button:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.quick-note-foot button:active:not(:disabled) {
+  transform: scale(0.96);
+}
+.quick-note-foot button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.widget-empty,
+.widget-files-empty,
+.bm-empty,
+.mail-empty,
+.widget-gallery-empty {
+  margin: 10px 6px;
+  text-align: center;
+  color: var(--muted);
+  font-size: var(--fs-12);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--rad-14);
+  background: color-mix(in srgb, var(--paper-soft) 55%, transparent);
+  animation: empty-in var(--anim-dur, 0.25s) var(--ease-out) backwards;
+}
+/* 空态密度：默认 22px 16px；.mail-empty 在自己的组件块里给 20px 0（cards.css
+   更晚加载）。此前写成组内 padding，对 .mail-empty 是恒死的同属性异值声明。 */
+.widget-empty,
+.widget-files-empty,
+.bm-empty,
+.widget-gallery-empty {
+  padding: 22px 16px;
+}
+/* Q-26a（第四轮审查修复）：.analytics-empty 成员已摘——空态迁移 EmptyState
+   （fd-empty）完成，全语料 0 引用（global.css 同名规则同批删除）。 */
+/* Q-31（第四轮审查修复）：蓝牙错误空态 div → button（键盘可达）——button
+   默认不继承字体、光标为 default，仅补这两行重置保持原外观（其余属性上方
+   共享规则已覆盖按钮默认值）。 */
+button.widget-empty {
+  font-family: inherit;
+  line-height: inherit;
+  cursor: pointer;
+}
+@keyframes empty-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+/* Q-25（第四轮审查修复）：已删除 .widget-reload 重载兜底族 5 条规则——
+   全语料 0 引用（加载失败态已由组件内错误渲染承接）。 */
+/* === 系统监控 === */
+.widget-system {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+/* ---- 系统监控 · 尺寸自适应 ----
+   行首图标 34px + 右侧数值列是固定占位，紧凑档逐级减小：220 宽的最小
+   尺寸下两者合计占去一半内容宽。 */
+:is(.widget-card, .widget-group-body)[data-compact="true"] .widget-system {
+  gap: 10px;
+}
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .widget-sys-row {
+  gap: 8px;
+  padding: 4px 6px;
+  margin: -4px -6px;
+}
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .widget-sys-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--rad-8);
+}
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .widget-sys-label {
+  margin-bottom: 3px;
+}
+.widget-sys-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 8px;
+  margin: -6px -8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.widget-sys-row:hover {
+  background: var(--surface-soft);
+  border-color: var(--line-soft);
+}
+.widget-sys-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--rad-10);
+  display: grid;
+  place-items: center;
+  background: var(--surface-soft);
+  color: var(--accent);
+  flex-shrink: 0;
+  transition:
+    transform var(--dur-fx-fast, 0.15s) var(--ease-out),
+    box-shadow var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.widget-sys-row:hover .widget-sys-icon {
+  transform: scale(1.04);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 26%, transparent);
+}
+.widget-sys-body {
+  flex: 1;
+  min-width: 0;
+}
+.widget-sys-label {
+  display: block;
+  font-size: var(--fs-11);
+  color: var(--muted);
+  margin-bottom: 5px;
+}
+.widget-sys-bar {
+  height: 5px;
+  border-radius: var(--rad-6);
+  background: var(--track);
+  overflow: hidden;
+}
+.widget-sys-bar span {
+  display: block;
+  position: relative;
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+  border-radius: var(--rad-6);
+  transform: scaleX(0);
+  transform-origin: left center;
+  /* 三.7：同 .hw-meter-fill，tick 步进数据走 --dur-tick-fill。 */
+  transition: transform var(--dur-tick-fill, 1.05s) linear;
+}
+.widget-sys-bar span::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--danger);
+  opacity: 0;
+  transition: opacity var(--dur-fx-slow, 0.3s) var(--ease-fx, ease);
+}
+.widget-sys-value {
+  display: block;
+  margin-top: 5px;
+  font-size: var(--fs-11);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+
+  transition: color var(--dur-fx-slow, 0.3s) var(--ease-fx, ease);
+}
+/* 阈值告警（超限值红调） */
+.widget-sys-value.alert {
+  color: var(--danger);
+}
+/* 加载骨架行 */
+.sys-skeleton-row {
+  height: 34px;
+  border-radius: var(--rad-8);
+  flex: none;
+}
+.sys-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.widget-system.loading {
+  position: relative;
+}
+.widget-system.loading > .sys-skeleton {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+.sys-skeleton.is-closing {
+  opacity: 0;
+  transition: opacity var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease);
+}
+/* 网络速度行：下载 / 上传并排 */
+.widget-sys-net {
+  display: flex;
+  gap: 10px;
+  margin-top: 5px;
+}
+.widget-sys-net-item {
+  font-size: var(--fs-11);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.widget-system.compact {
+  gap: 8px;
+}
+.widget-system.compact .widget-sys-row {
+  gap: 8px;
+}
+.widget-system.compact .widget-sys-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-ctl);
+}
+.widget-system.compact .widget-sys-label {
+  font-size: var(--fs-10);
+  margin-bottom: 3px;
+}
+.widget-system.compact .widget-sys-bar {
+  height: 4px;
+}
+.widget-system.compact .widget-sys-value {
+  margin-top: 3px;
+  font-size: var(--fs-10);
+}
+.widget-system.compact .widget-sys-net {
+  margin-top: 3px;
+}
+.widget-system.compact .widget-sys-net-item {
+  font-size: var(--fs-10);
+}
+
+.widget-sys-bar span.alert::after {
+  opacity: 1;
+}
+.widget-sys-value.alert {
+  color: var(--danger);
+}
+/* W-142 行末迷你趋势曲线 */
+.widget-sys-trend {
+  margin-top: 4px;
+}
+.widget-sys-trend .hw-spark {
+  height: 22px;
+}
+/* W-146 CPU 每核小格子（任务管理器形态） */
+.sys-cores-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin: 2px 0 4px;
+}
+.sys-core-cell {
+  width: 9px;
+  height: 9px;
+  border-radius: var(--rad-2);
+  flex: none;
+
+  transition:
+    background-color 0.4s var(--ease-fx, ease),
+    opacity 0.4s var(--ease-fx, ease);
+}
+/* === 日历 === */
+/* CS-5(b)/CS-6（第八轮审查）：本组日历镜像块已删除——宿主 CalendarWidget 仅
+   在 widget 窗，feature-calendar.css 无条件先于首帧加载，同属性声明全部被
+   后位压制为死声明（其中 transform 过渡以 0,1,1 特异度反超 CS-3 降档后的
+   基线，造成 0.12s/0.15s 静默回归即 CS-6；.widget-cal-grid span 族与现役
+   .widget-cal-cell markup 根本不匹配）。唯一活声明 header 按钮 :active
+   按压缩放已迁入 feature-calendar.css（D9 区块后）。单一事实源在彼。 */
+/* === 天气 === */
+.widget-weather {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  /* safe center：主体 + 小时预投 + 未来几日三段叠在一起会超出 150 高的
+     最小尺寸，纯 center 会把顶部当前温度推到可视区之外。 */
+  justify-content: safe center;
+  gap: 6px;
+  animation: weather-in var(--dur-spatial-fast, 0.35s) var(--ease-out) backwards;
+  position: relative;
+}
+/* ---- 天气 · 尺寸自适应 ----
+   主温度是 fs-42 的定值，在 220×150 的最小尺寸下会与城市名、预投行
+   互相挤压；分隔线上下内边距也按档收紧。 */
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .widget-weather-temp {
+  font-size: var(--fs-32);
+}
+:is(.widget-card, .widget-group-body)[data-wsize="sm"] .widget-weather-temp {
+  font-size: var(--fs-34);
+}
+:is(.widget-card, .widget-group-body)[data-compact="true"] .widget-weather-hourly,
+:is(.widget-card, .widget-group-body)[data-compact="true"] .widget-weather-forecast {
+  margin-top: 2px;
+  padding-top: 5px;
+}
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .widget-weather-main {
+  gap: 6px;
+}
+
+/* 氛围光层：双 overlay 交叉淡化（radial-gradient 之间 background 不可插值，
+   单层 ::before 的 background 过渡对渐变 swap 无效，已改 React 双层）。 */
+.weather-mood {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 1.2s var(--ease-fx, ease);
+  z-index: 0;
+}
+.weather-mood.on {
+  opacity: 1;
+}
+.weather-mood.leaving {
+  opacity: 1;
+  animation: weather-mood-out 1.2s var(--ease-fx, ease) forwards;
+}
+@keyframes weather-mood-out {
+  to {
+    opacity: 0;
+  }
+}
+.widget-weather > * {
+  position: relative;
+  z-index: 1;
+}
+.weather-mood.mood-sunny {
+  opacity: 1;
+  background: radial-gradient(120% 90% at 70% 0%, rgba(255, 190, 90, 0.13), transparent 65%);
+}
+.weather-mood.mood-cloudy {
+  opacity: 1;
+  background: radial-gradient(120% 90% at 50% 0%, rgba(160, 180, 200, 0.1), transparent 65%);
+}
+.weather-mood.mood-rain {
+  opacity: 1;
+  background: radial-gradient(120% 90% at 40% 0%, rgba(90, 150, 220, 0.13), transparent 65%);
+}
+.weather-mood.mood-snow {
+  opacity: 1;
+  background: radial-gradient(120% 90% at 50% 0%, rgba(170, 210, 255, 0.14), transparent 65%);
+}
+.weather-mood.mood-storm {
+  opacity: 1;
+  background: radial-gradient(120% 90% at 50% 0%, rgba(170, 130, 240, 0.13), transparent 65%);
+}
+
+.widget-weather-refresh {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: var(--rad-7);
+  background: var(--surface-soft);
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+  z-index: 2;
+}
+.widget-weather:hover .widget-weather-refresh,
+.widget-weather-refresh:focus-visible {
+  opacity: 1;
+}
+/* 键盘聚焦可见性（此前仅 hover 显形，键盘用户找不到入口）。 */
+.widget-weather-refresh:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.widget-weather-refresh:hover {
+  color: var(--ink);
+}
+.widget-weather-refresh.spinning svg {
+  animation: weather-spin var(--dur-spinner, 1s) linear infinite;
+}
+@keyframes weather-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+/* W-008 空气质量 + 紫红色渐变 */
+.widget-weather-aqi {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: var(--fs-11);
+  color: var(--muted);
+}
+.widget-weather-aqi .aqi-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.widget-weather-aqi .aqi-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  /* AQI 档位切换颜色平滑过渡（此前 inline background 直改瞬跳）。 */
+  transition: background-color var(--dur-fx-slow, 0.3s) var(--ease-fx, ease);
+}
+
+.widget-weather-day.clickable {
+  cursor: pointer;
+  border-radius: var(--rad-7);
+}
+.widget-weather-day.open {
+  background: var(--surface-soft);
+}
+.widget-weather-daydetail {
+  width: 100%;
+  max-width: 320px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-10);
+  background: var(--surface-soft);
+  animation: weather-in var(--anim-dur, 0.25s) var(--ease-out);
+}
+/* 详情层关闭淡出（useDelayedUnmount 延迟卸载）；key=openDay 切天时重挂重播曲线 draw。 */
+.widget-weather-daydetail.is-closing {
+  animation: w-fade-out var(--dur-fx-fast, 0.15s) var(--ease-in) forwards;
+  pointer-events: none;
+}
+.daydetail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--fs-11);
+  font-weight: 700;
+  color: var(--ink);
+  margin-bottom: 6px;
+}
+.daydetail-close {
+  transition: color var(--dur-fx) var(--ease-fx);
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-14);
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 2px;
+}
+.daydetail-close:hover {
+  color: var(--ink);
+}
+.daydetail-curve {
+  width: 100%;
+  height: 26px;
+  display: block;
+  margin-bottom: 4px;
+}
+/* 温度曲线单次 draw-in（dashoffset 绘制感；reduce-motion 全局门控停用）。
+   pathLength=1 归一化：dasharray 不再依赖路径实际长度（此前 600 对短路径会提前画完）。 */
+.daydetail-curve-path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: daydetail-draw var(--dur-spatial, 0.5s) var(--ease-out) forwards;
+}
+@keyframes daydetail-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.daydetail-hours {
+  display: flex;
+  justify-content: space-between;
+}
+.daydetail-hour {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+.daydetail-hour .dh-t {
+  font-size: var(--fs-9-5);
+  color: var(--muted);
+}
+.daydetail-hour .dh-temp {
+  font-size: var(--fs-11);
+  font-weight: 600;
+  color: var(--ink);
+}
+.daydetail-hour .dh-prec {
+  font-size: var(--fs-9-5);
+  color: var(--muted);
+  min-height: 12px;
+}
+
+.widget-weather-alert {
+  width: 100%;
+  max-width: 320px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--rad-9);
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--danger) 14%, var(--paper-solid)),
+    color-mix(in srgb, var(--danger) 8%, var(--paper-solid))
+  );
+  border: 1px solid color-mix(in srgb, var(--danger) 46%, transparent);
+  color: var(--danger);
+  cursor: pointer;
+  font-size: var(--fs-11-5);
+  font-weight: 700;
+  transition:
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+  animation: alert-slide-in var(--dur-fx-slow, 0.3s) var(--ease-out) both;
+}
+.widget-weather-alert:hover {
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 18%, var(--paper-solid));
+}
+.widget-weather-alert-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.widget-weather-alert-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.widget-weather-alert-toggle {
+  flex: none;
+  display: grid;
+  place-items: center;
+  opacity: 0.7;
+  transition: transform var(--dur-fx, 0.2s) var(--ease-out);
+}
+.widget-weather-alert-toggle.open {
+  transform: rotate(180deg);
+}
+/* 折叠动画改版后（widget-anim.css 的 .widget-weather-alert-desc 基础态
+   grid-template-rows:0fr + .open 展开），下面这组「常驻展开」度量已被同选择器
+   整组压制为死声明：margin-top / padding-top / border-top / max-height /
+   overflow-y 的唯一所有者是 widget-anim.css（基础态 0 / none，展开态在 .open）。
+   R2-4 清理，此处只留排版属性。 */
+.widget-weather-alert-desc {
+  width: 100%;
+  font-weight: 500;
+  font-size: var(--fs-10-5);
+  line-height: 1.5;
+  color: var(--ink);
+  white-space: pre-wrap;
+}
+@keyframes alert-slide-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+/* 多城市切换 chips */
+.widget-weather-cities {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+}
+.widget-weather-city {
+  border: 1px solid var(--line-soft);
+  background: var(--paper-solid);
+  color: var(--muted);
+  /* CS-8（第八轮审查）：font-size: var(--fs-10-5) 死声明已删——后段天气
+     改版区同特异度 fs-13 位序在后胜出。 */
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition:
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    box-shadow var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.widget-weather-city:hover {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+}
+.widget-weather-city:active {
+  transform: scale(0.94);
+}
+.widget-weather-city.active {
+  color: var(--btn-fg);
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  border-color: transparent;
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+@keyframes weather-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.widget-weather-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  color: var(--accent);
+}
+/* 光晕呼吸属氛围动效：受 ambientMotion 逐效开关门控——无条件常驻会让每张
+   天气卡各挂一张永久活动的合成层，关闭时整层不渲染。 */
+html:not([data-fx-off~="ambientMotion"]) .widget-weather-icon::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 22%, transparent) 0%, transparent 70%);
+  animation: weather-glow 3.2s ease-in-out infinite;
+}
+@keyframes weather-glow {
+  0%,
+  100% {
+    opacity: 0.7;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+}
+.widget-weather-icon svg {
+  position: relative;
+  z-index: 1;
+  filter: drop-shadow(0 2px 6px color-mix(in srgb, var(--accent) 35%, transparent));
+}
+.widget-weather-main {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.widget-weather-temp {
+  font:
+    600 var(--fs-42)/1 Outfit,
+    sans-serif;
+  background: linear-gradient(135deg, var(--ink), color-mix(in srgb, var(--ink) 62%, var(--accent)));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  font-variant-numeric: tabular-nums;
+}
+/* 首载骨架条（S7）：贴温度字高，加载完成由真实温度替换（继承渐变文字色会不可见，重置底色） */
+.widget-weather-temp .widget-weather-temp-sk {
+  display: inline-block;
+  width: 84px;
+  height: 30px;
+  background: var(--paper-soft, rgba(255, 255, 255, 0.04));
+  -webkit-background-clip: initial;
+  background-clip: initial;
+  color: transparent;
+}
+.widget-weather-unit {
+  font:
+    600 var(--fs-16)/1 Outfit,
+    sans-serif;
+  color: var(--muted);
+}
+.widget-weather-city {
+  font-size: var(--fs-13);
+  color: var(--muted);
+}
+.widget-weather-note {
+  font-size: var(--fs-11);
+  color: var(--muted-2);
+}
+.widget-weather-retry {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--line);
+  background: var(--paper-soft);
+  color: var(--muted);
+  border-radius: var(--radius-ctl);
+  padding: 3px 8px;
+  font-size: var(--fs-11);
+  cursor: pointer;
+  transition:
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.widget-weather-retry:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.widget-weather-offline {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px dashed var(--line);
+  background: transparent;
+  color: var(--muted-2, var(--muted));
+  border-radius: var(--radius-ctl);
+  padding: 3px 8px;
+  font-size: var(--fs-11);
+  cursor: default;
+}
+.widget-weather-offline svg {
+  opacity: 0.8;
+}
+/* 今日日出 / 日落 */
+.widget-weather-sun {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: var(--fs-11);
+  color: var(--muted);
+  margin-top: 2px;
+}
+.widget-weather-sun .sun-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.widget-weather-sun svg {
+  color: var(--accent-2);
+}
+/* 逐时预报：当前起 8 小时的温度条 */
+.widget-weather-hourly {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  width: 100%;
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+  animation: weather-fc-in var(--dur-fx-slow, 0.3s) var(--ease-out) backwards;
+}
+.widget-weather-hour {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 1px;
+  border-radius: var(--rad-10);
+  background: var(--surface-soft);
+  color: var(--muted);
+  min-width: 0;
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+/* D9 */
+.widget-weather-hour:hover {
+  background: var(--surface-hover);
+}
+.widget-weather-hour-name {
+  font-size: var(--fs-10);
+  font-weight: 600;
+  color: var(--muted-2);
+}
+.widget-weather-hour svg {
+  color: var(--accent);
+}
+.widget-weather-hour-temp {
+  font-size: var(--fs-10);
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.widget-weather-forecast {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  width: 100%;
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+  animation: weather-fc-in var(--dur-fx-slow, 0.3s) var(--ease-out) backwards;
+}
+@keyframes weather-fc-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.widget-weather-day {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 2px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-soft);
+  border: 1px solid transparent;
+  color: var(--muted);
+  min-width: 0;
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out),
+    box-shadow var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.widget-weather-day:hover {
+  background: var(--surface-hover);
+  border-color: var(--line);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--line) 30%, transparent);
+}
+.widget-weather-day-name {
+  font-size: var(--fs-10);
+  font-weight: 600;
+  color: var(--muted);
+}
+.widget-weather-day svg {
+  color: var(--accent);
+  transition: transform var(--dur-fx, 0.2s) var(--ease-out);
+}
+.widget-weather-day:hover svg {
+  transform: scale(1.15);
+}
+.widget-weather-day-temp {
+  font-size: var(--fs-10);
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.widget-weather-day-temp .lo {
+  color: var(--muted-2);
+  font-weight: 400;
+}

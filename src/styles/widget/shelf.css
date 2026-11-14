@@ -1,0 +1,858 @@
+/**
+ * 悬浮球（原「组件环绕球 / 组件侧栏」）——桌面层第二种摆放面。
+ *
+ * 形态（0.3.17 扇排静止）：
+ *  - 球 `.widget-shelf-ball`：直径来自配置（默认 64px，设置页可调），悬停/单击
+ *    弹开，拖动移动球心；
+ *  - 卡片 `.widget-shelf-card`：方位 / 缩放在**出场 / 收起动画**里由引擎逐帧写
+ *    inline transform（见 ShelfShell 的 frame），落位后静止；样式表管表面与悬停；
+ *  - 展开面板 `.widget-shelf-expanded`：点卡片后就地铺开成组件的正常大小，
+ *    常驻直到用户收起（钉住 / 移回画布 / 收起在右上角操作条上）。
+ *
+ * 层归属：component（桌面层窗口专属，设置窗不加载）。字号一律走 `--fs-*`，
+ * 子树在容器上按 `--shelf-font-scale` **就地重定义**令牌——自定义属性读不到
+ * 外层同名值，只写 `font-size: calc()` 对继承了 `--fs-*` 的子元素无效。
+ *
+ * 卡片表面不用 backdrop-filter：卡片动画期间在 transform，而本仓约定带
+ * backdrop-filter 的表面不参与 transform（合成层重建会让内容消失）。改用弹层
+ * 实色底 + 高光。**球是例外**：球永不 transform（悬停 / 弹开反馈只动阴影与
+ * 边框），所以球面用真 backdrop 玻璃（见下方 .widget-shelf-ball）。
+ *
+ * 动效：只写 transition 长写（门禁 check-transitions / check-will-change）。
+ */
+
+/* ══ 字号与表面令牌（就地重定义）
+   选择器里必须包含 `.widget-shelf-picker`：它 portal 到 body，不在
+   `.widget-shelf` 子树里——漏了就只能吃全局字号，与环绕里的字对不上。 ══ */
+
+.widget-shelf,
+.widget-shelf-picker {
+  --fs-10: calc(10px * var(--font-scale, 1) * var(--shelf-font-scale, 1));
+  --fs-11: calc(11px * var(--font-scale, 1) * var(--shelf-font-scale, 1));
+  --fs-11-5: calc(11.5px * var(--font-scale, 1) * var(--shelf-font-scale, 1));
+  --fs-12: calc(12px * var(--font-scale, 1) * var(--shelf-font-scale, 1));
+  --fs-12-5: calc(12.5px * var(--font-scale, 1) * var(--shelf-font-scale, 1));
+  --fs-13: calc(13px * var(--font-scale, 1) * var(--shelf-font-scale, 1));
+  /* 迷你卡专用大字：卡内 hero（时间 / 数字 / 温度）需要跨过 13px 上限。 */
+  --fs-15: calc(15px * var(--font-scale, 1) * var(--shelf-font-scale, 1));
+  --fs-20: calc(20px * var(--font-scale, 1) * var(--shelf-font-scale, 1));
+  /* 表面分层：弹层实色底 → 卡片 → 球（球面是玻璃：着色 × alpha，参数在配置）。 */
+  --shelf-surface: var(--popover-layer, var(--popover-bg, var(--paper-solid, var(--paper))));
+  --shelf-card: color-mix(in srgb, var(--ink) 4%, var(--shelf-surface));
+  /* 玻璃参数的兜底值：ShelfShell 按配置内联覆盖（设置页滑条可调）。 */
+  --shelf-ball-alpha: 0.42;
+  --shelf-ball-blur: 7px;
+  --shelf-ball-sat: 1.25;
+  color: var(--ink);
+}
+
+/* ══ 根：铺满视口，只定位，不接指针 ══
+   容器就是整块屏幕（球可以停在任何位置），但它必须让指针穿过去——否则
+   桌面一大块会被盖死。可交互的是球 / 卡片 / 展开面板，各自
+   `pointer-events: auto`；轨道上的空白照常点到桌面。 */
+
+.widget-shelf {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-float-menu);
+  pointer-events: none;
+}
+
+/* ══ 球：真玻璃 ══
+   着色是一路「亮 → 强调色 → 墨色」的径向渐变，每个色标乘 --shelf-ball-alpha；
+   半透明处由 backdrop-filter 磨砂/提纯背后的内容（页面内的组件、面板、画布）。
+   悬在纯桌面上时页面本身是透明的，磨不到系统桌面——那是清玻璃 + 着色的
+   透视形态（要磨系统桌面得窗口级亚克力，超出 CSS 的能力范围）。
+   ⚠ 本仓约定：带 backdrop-filter 的表面不参与 transform——球的悬停 / 弹开
+   反馈只动边框、阴影与 filter，绝不写 scale。 */
+
+.widget-shelf-ball {
+  position: absolute;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  /* 双向描边：外圈墨色 ring 保证亮背景上见轮廓，内圈亮边保住玻璃反光。 */
+  border: 1px solid color-mix(in srgb, #fff 55%, transparent);
+  border-radius: 50%;
+  background:
+    radial-gradient(
+      circle at 30% 22%,
+      rgba(255, 255, 255, 0.95) 0 1.5%,
+      rgba(255, 255, 255, 0.45) 3.5%,
+      transparent 16%
+    ),
+    radial-gradient(
+      circle at 34% 30%,
+      color-mix(in srgb, #fff calc(34% * var(--shelf-ball-alpha)), transparent) 0%,
+      color-mix(in srgb, var(--accent) calc(52% * var(--shelf-ball-alpha)), transparent) 36%,
+      color-mix(in srgb, var(--ink) calc(24% * var(--shelf-ball-alpha)), transparent) 72%,
+      color-mix(in srgb, var(--ink) calc(58% * var(--shelf-ball-alpha)), transparent) 100%
+    );
+  color: var(--ink);
+  cursor: grab;
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-backdrop-filter: blur(var(--shelf-ball-blur)) saturate(var(--shelf-ball-sat));
+  backdrop-filter: blur(var(--shelf-ball-blur)) saturate(var(--shelf-ball-sat));
+  box-shadow:
+    0 6px 18px color-mix(in srgb, #000 26%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--ink) 30%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.5),
+    inset 2px 3px 8px rgba(255, 255, 255, 0.18),
+    inset 0 -8px 16px color-mix(in srgb, var(--ink) 22%, transparent);
+  transition-property: box-shadow, border-color, filter;
+  transition-duration: var(--dur-fx, 0.2s);
+  transition-timing-function: var(--ease-out, ease-out);
+}
+
+.widget-shelf-ball:hover,
+.widget-shelf-ball:focus-visible {
+  border-color: color-mix(in srgb, #fff 75%, var(--accent));
+  filter: brightness(1.05);
+  box-shadow:
+    0 8px 22px color-mix(in srgb, #000 30%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--ink) 34%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.6),
+    inset 2px 3px 8px rgba(255, 255, 255, 0.22),
+    inset 0 -8px 16px color-mix(in srgb, var(--ink) 20%, transparent);
+}
+
+.widget-shelf-ball:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* 弹开 = 「被按进去的把手」：不再 scale，改提亮 + 强调色描边。 */
+.widget-shelf-ball.is-open {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  filter: brightness(1.04);
+  box-shadow:
+    0 6px 20px color-mix(in srgb, var(--accent) 24%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--ink) 30%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    inset 2px 3px 9px rgba(255, 255, 255, 0.22),
+    inset 0 -8px 16px color-mix(in srgb, var(--ink) 20%, transparent);
+}
+
+.widget-shelf.is-moving .widget-shelf-ball {
+  cursor: grabbing;
+}
+
+.widget-shelf-ball-face {
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.widget-shelf-ball-icon {
+  opacity: 0.88;
+}
+
+.widget-shelf.is-open .widget-shelf-ball-icon {
+  opacity: 1;
+}
+
+/* 球心计数：玻璃面上的裸数字（不再压胶囊——真玻璃上再贴一块实色底就穿了帮），
+   双层阴影让它在亮 / 暗背景都立得住。尺寸随球径等比缩放
+   （--shelf-ball-scale = 实际直径 / 64），两位数（含 99+）也放得下。 */
+.widget-shelf-ball-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink);
+  font-size: calc(var(--fs-20) * var(--shelf-ball-scale, 1));
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  line-height: 1;
+  text-shadow:
+    0 1px 2px color-mix(in srgb, var(--ink) 45%, transparent),
+    0 0 12px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+/* ══ 卡片 ══
+   方位 / 缩放在出场 / 收起动画里由引擎逐帧写 inline transform，落位后静止：
+   这里只定表面、悬停与拖拽态。 */
+
+.widget-shelf-card {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+/* 合成层只在「弹开」态声明（F10-07）：引擎的 rAF 只在 opening / closing
+   两段跑、落位即停，而卡片本身是条件挂载的（合起来、收起动画跑完就整批
+   卸载）。原先写在静态 .widget-shelf-card 上属于无条件常驻——收起态那一段
+   （`is-collapsed` 且卡还挂着）也照挂不误。收窄到 `.widget-shelf.is-open`
+   后只有弹开/钉住（引擎随时可能因改布局而重排）才提升合成层；收起段没有
+   逐帧写时由浏览器按需提升，代价约一帧。 */
+.widget-shelf.is-open .widget-shelf-card {
+  will-change: transform, opacity; /* keep-will-change: 弹开态逐帧改变换 */
+}
+
+/* 展开面板开着：其余卡退到背景、来源卡描边高亮——面板从哪张卡来的，一眼可见。
+   引擎落位时清掉内联 opacity，这里的类才能接管（动画期间内联值优先）。 */
+.widget-shelf.has-expanded .widget-shelf-card {
+  opacity: 0.35;
+}
+
+.widget-shelf.has-expanded .widget-shelf-card.is-source {
+  opacity: 1;
+}
+
+.widget-shelf-card.is-source .widget-shelf-card-face {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+}
+
+/* 正在被拖出去：环里的原位先藏起来（实体卡在 `.widget-shelf-pulled` 里）。 */
+.widget-shelf-card.is-pulled {
+  visibility: hidden;
+}
+
+.widget-shelf-card-face {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  border-radius: var(--rad-12);
+  background: var(--shelf-card);
+  box-shadow:
+    0 1px 2px color-mix(in srgb, #000 16%, transparent),
+    0 10px 24px color-mix(in srgb, #000 20%, transparent);
+  transition-property: border-color, box-shadow;
+  transition-duration: var(--dur-fx-fast, 0.15s);
+  transition-timing-function: var(--ease-out, ease-out);
+}
+
+/* 悬停强调只作用在卡面：外层 transform 归引擎，不能被 CSS 抢。 */
+.widget-shelf-card:hover .widget-shelf-card-face,
+.widget-shelf-card:focus-within .widget-shelf-card-face {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+  box-shadow:
+    0 2px 4px color-mix(in srgb, #000 18%, transparent),
+    0 16px 34px color-mix(in srgb, #000 28%, transparent);
+}
+
+/* 整张卡是命中区：单击 = 就地展开，左键拖 = 拖到桌面，右键拖 = 转环。 */
+.widget-shelf-card-hit {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: stretch;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: grab;
+  touch-action: none;
+}
+
+.widget-shelf-card-hit:active {
+  cursor: grabbing;
+}
+
+.widget-shelf-card-hit:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: inherit;
+}
+
+/* 拖出去的那一刻：跟随指针的实体卡（fixed = 视口坐标，不受轨道变换影响）。
+   尺寸由渲染层按配置的迷你卡尺寸内联给出。 */
+.widget-shelf-pulled {
+  position: fixed;
+  z-index: calc(var(--z-float-menu) + 1);
+  pointer-events: none;
+  transform: scale(1.04);
+}
+
+/* 空态提示（弹开着但一个成员也没有）。不接指针：否则会把“点外面合上”挡住。 */
+.widget-shelf-hint {
+  position: absolute;
+  z-index: 105;
+  max-width: 240px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-10);
+  background: var(--shelf-surface);
+  font-size: var(--fs-11-5);
+  line-height: 1.5;
+  opacity: 0.9;
+  transform: translateX(-50%);
+  pointer-events: none;
+  box-shadow: 0 6px 18px color-mix(in srgb, #000 18%, transparent);
+}
+
+/* ══ 展开面板：点卡片后就地铺开成组件正常大小 ══
+   尺寸 / 位置由几何层算好内联给出，这里只负责表面与入场。
+   入场只用 transform + opacity（布局属性动画被门禁拦）。 */
+
+.widget-shelf-expanded {
+  position: fixed;
+  z-index: calc(var(--z-float-menu) + 2);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-16);
+  background: var(--shelf-surface);
+  box-shadow:
+    inset 0 0 0 0.5px color-mix(in srgb, var(--ink) 6%, transparent),
+    0 18px 48px color-mix(in srgb, #000 28%, transparent);
+  pointer-events: auto;
+  animation: shelf-paper-rise var(--dur-fx, 0.2s) var(--ease-out, ease-out) backwards;
+}
+
+/* 右上角操作条：钉住（合上环绕后仍保留）/ 移回画布 / 收起。
+   浮在组件内容上方，不挤占布局；三键等宽图标 + 文案，钉住态描边强调。 */
+.widget-shelf-expanded-actions {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 3;
+  display: flex;
+  gap: 4px;
+}
+
+/* 面板标题：实例显示名（重命名后即时同步），与右侧操作键同一行。 */
+.widget-shelf-expanded-name {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  min-width: 0;
+  max-width: 180px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  border-radius: var(--rad-8);
+  background: var(--shelf-surface);
+  color: var(--ink);
+  font-size: var(--fs-11-5);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 2px 8px color-mix(in srgb, #000 18%, transparent);
+}
+
+.widget-shelf-expanded-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-8);
+  background: var(--shelf-surface);
+  color: var(--ink);
+  font-size: var(--fs-11-5);
+  cursor: pointer;
+  box-shadow: 0 2px 8px color-mix(in srgb, #000 18%, transparent);
+  transition-property: border-color, background-color, color;
+  transition-duration: var(--dur-fx-fast, 0.15s);
+  transition-timing-function: var(--ease-out, ease-out);
+}
+
+.widget-shelf-expanded-actions button:hover {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  background: color-mix(in srgb, var(--accent) 8%, var(--shelf-surface));
+}
+
+.widget-shelf-expanded-actions button.is-on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.widget-shelf-expanded-actions button.is-close {
+  padding: 0 8px;
+}
+
+.widget-shelf-expanded > * {
+  height: 100%;
+}
+
+/* 展开面板里是**完整组件**，不属于环绕子树：字号令牌复位成只随全局字号走。
+   （令牌在 .widget-shelf 上已经乘过 --shelf-font-scale，子节点只改倍率变量
+   不会重算，必须就地重定义同名令牌。） */
+.widget-shelf-expanded {
+  --fs-10: calc(10px * var(--font-scale, 1));
+  --fs-11: calc(11px * var(--font-scale, 1));
+  --fs-11-5: calc(11.5px * var(--font-scale, 1));
+  --fs-12: calc(12px * var(--font-scale, 1));
+  --fs-12-5: calc(12.5px * var(--font-scale, 1));
+  --fs-13: calc(13px * var(--font-scale, 1));
+  --fs-15: calc(15px * var(--font-scale, 1));
+  --fs-20: calc(20px * var(--font-scale, 1));
+}
+
+/* 展开面板的内容宿主：与 GroupCard 的组体同款（`widget-group-body` + 尺寸档
+   data-*）。组件 CSS 的紧凑内边距 / 元素显隐都挂在
+   `:is(.widget-card, .widget-group-body)[data-…]` 上，少了这层宿主就会按
+   默认大留白排版、把「放弃」这类靠右的格子推出面板。 */
+.widget-shelf-expanded-body {
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--wpad-y, var(--spacing, 16px)) var(--wpad-x, var(--spacing, 16px));
+}
+
+/* 读屏专用（顺序播报）：视觉上不占位。 */
+.shelf-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ══ 迷你卡内容（shelf/mini + registry 兜底）══ */
+
+.shelf-mini {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  width: 100%;
+  /* 显式撑满卡片：百分比高度不写明会回落到内容高度（图库封面会把整行擑高）。 */
+  height: 100%;
+  min-width: 0;
+  padding: 12px 10px 14px;
+  /* 内容不抢指针：命中区是外包的 `.widget-shelf-tile-hit`。 */
+  pointer-events: none;
+  user-select: none;
+}
+
+.shelf-mini-hero {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: var(--fs-20);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+/* 长文本（曲名 / 文件夹名 / 方程式）降一档，不折行。 */
+.shelf-mini-hero.is-compact {
+  font-size: var(--fs-15);
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+/* 文字型 hero（没有图标 / 媒体字幕）：块级 + 省略号。 */
+.shelf-mini-hero.is-text {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shelf-mini-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shelf-mini-ico {
+  flex: 0 0 auto;
+  opacity: 0.7;
+}
+
+.shelf-mini-sub {
+  min-width: 0;
+  font-size: var(--fs-11);
+  opacity: 0.58;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 第三行：再淡一档的**真实数据**（最近一条 / 平均 / 剩余天数…）。
+   不放说明文：96px 里每一行都要有信息，否则不如不占位。 */
+.shelf-mini-detail {
+  min-width: 0;
+  width: 100%;
+  font-size: var(--fs-10);
+  line-height: 1.3;
+  opacity: 0.42;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 右下角有进度环的卡：第三行给环留位（环 26px + 右边距 8px），文字不会被环压住。 */
+.shelf-mini:has(.shelf-mini-ring) .shelf-mini-detail {
+  padding-right: 34px;
+}
+
+.shelf-mini[data-tone="success"] .shelf-mini-hero {
+  color: color-mix(in srgb, var(--success) 75%, var(--ink));
+}
+
+.shelf-mini[data-tone="warn"] .shelf-mini-hero {
+  color: color-mix(in srgb, var(--warn) 75%, var(--ink));
+}
+
+.shelf-mini[data-tone="accent"] .shelf-mini-hero {
+  color: var(--ink);
+}
+
+.shelf-mini[data-tone="muted"] .shelf-mini-hero {
+  color: var(--muted);
+}
+
+/* 底部进度条（贴卡底边，不占内容行）。 */
+.shelf-mini-bar {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 7px;
+  height: 3px;
+  border-radius: var(--rad-1);
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  overflow: hidden;
+}
+
+.shelf-mini-bar > i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  /* scaleX 而不是 width：宽度过渡逐帧重排（check-layout-anim 禁止）。 */
+  transform-origin: left center;
+  transform: scaleX(var(--bar-v, 0));
+  transition-property: transform;
+  transition-duration: var(--dur-fx, 0.2s);
+  transition-timing-function: var(--ease-out, ease-out);
+}
+
+.shelf-mini-bar[data-tone="success"] > i {
+  background: var(--success);
+}
+
+.shelf-mini-bar[data-tone="warn"] > i {
+  background: var(--warn);
+}
+
+.shelf-mini-bar[data-tone="muted"] > i {
+  background: color-mix(in srgb, var(--ink) 30%, transparent);
+}
+
+/* 带数值的进度条（媒体进度 / 磁盘占用）：条与数字同一行，
+   比纯条多一个可读信息点。条在 meter 内改为静态流（不再贴卡底）。 */
+.shelf-mini-meter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  width: 100%;
+}
+
+.shelf-mini-meter > .shelf-mini-bar {
+  position: static;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 3px;
+}
+
+.shelf-mini-meter-label {
+  flex: 0 0 auto;
+  font-size: var(--fs-10);
+  font-weight: 500;
+  opacity: 0.55;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 右下角进度环。 */
+.shelf-mini-ring {
+  position: absolute;
+  right: 8px;
+  bottom: 7px;
+}
+
+.shelf-mini-ring-track {
+  fill: none;
+  stroke: color-mix(in srgb, var(--ink) 12%, transparent);
+}
+
+.shelf-mini-ring-fill {
+  fill: none;
+  stroke: var(--accent);
+  stroke-linecap: round;
+  transition-property: stroke-dashoffset;
+  transition-duration: var(--dur-fx, 0.2s);
+  transition-timing-function: var(--ease-out, ease-out);
+}
+
+.shelf-mini-ring[data-tone="success"] .shelf-mini-ring-fill {
+  stroke: var(--success);
+}
+
+/* 横条卡（系统监控栏）：四等分，每格「值在上、名在下」——
+   比原来的图标+标签+值挤一行更容易扫读，也多出一项指标（磁盘）。 */
+.shelf-mini.is-split {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: center;
+  gap: 6px;
+  padding: 9px 12px;
+}
+
+.shelf-mini-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  min-width: 0;
+  color: var(--muted);
+}
+
+.shelf-mini-cell > b {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--fs-12-5);
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.shelf-mini-cell-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  font-size: var(--fs-10);
+  letter-spacing: 0.04em;
+  opacity: 0.66;
+  white-space: nowrap;
+}
+
+/* 媒体卡（音乐 / 正在播放）：封面 + 标题/艺人。 */
+.shelf-mini.is-media {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+}
+
+.shelf-mini-cover {
+  flex: 0 0 auto;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--rad-8);
+  object-fit: cover;
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  /* 图片卡（图库 / 涂鸦）不能让浏览器接手原生拖图，否则拖动排序会中断。 */
+  -webkit-user-drag: none;
+}
+
+.shelf-mini-cover.is-empty {
+  display: grid;
+  place-items: center;
+  opacity: 0.5;
+}
+
+.shelf-mini-media-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.shelf-mini-media-state {
+  flex: 0 0 auto;
+  opacity: 0.6;
+}
+
+/* 封面卡（图库 / 涂鸦）：图铺满整格。 */
+.shelf-mini.is-cover {
+  padding: 0;
+}
+
+.shelf-mini.is-cover .shelf-mini-cover {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+
+.shelf-mini-cover-count {
+  position: absolute;
+  right: 7px;
+  bottom: 6px;
+  padding: 1px 6px;
+  border-radius: var(--rad-8);
+  background: color-mix(in srgb, #000 45%, transparent);
+  color: #fff;
+  font-size: var(--fs-10);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 色卡（取色器）：色块 + HEX + 历史条数（三行，色块让位给第三行）。 */
+.shelf-mini.is-swatch {
+  gap: 3px;
+  padding: 7px 10px 9px;
+}
+
+.shelf-mini-swatch {
+  height: 28px;
+  border-radius: var(--rad-8);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 12%, transparent);
+}
+
+/* ══ 类型选择弹层（搜索 + 双列卡片） ══ */
+
+.widget-shelf-picker {
+  position: fixed;
+  width: 306px;
+  max-height: 348px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-14);
+  background: var(--popover-bg, var(--paper-solid));
+  box-shadow: 0 18px 48px var(--dock-shadow);
+  padding: 8px;
+  gap: 6px;
+  z-index: calc(var(--z-float-menu) + 1);
+  animation: shelf-panel-in var(--dur-fx-fast, 0.15s) var(--ease-out, ease-out);
+}
+
+.widget-shelf-picker.is-closing {
+  animation: shelf-picker-out var(--dur-fx-fast, 0.15s) var(--ease-in, ease-in) forwards;
+}
+
+.widget-shelf-picker-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-8);
+  background: var(--surface-soft);
+  color: inherit;
+  transition-property: border-color;
+  transition-duration: var(--dur-fx-fast, 0.15s);
+  transition-timing-function: var(--ease-out, ease-out);
+}
+
+.widget-shelf-picker-search:focus-within {
+  border-color: var(--line-strong, var(--line));
+}
+
+.widget-shelf-picker-search input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: var(--fs-12);
+  outline: none;
+}
+
+.widget-shelf-picker-clear {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: var(--rad-6);
+  background: transparent;
+  color: inherit;
+  opacity: 0.6;
+  cursor: pointer;
+  transition-property: opacity, background-color;
+  transition-duration: var(--dur-fx-fast, 0.15s);
+  transition-timing-function: var(--ease-out, ease-out);
+}
+
+.widget-shelf-picker-clear:hover {
+  opacity: 1;
+  background-color: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+
+.widget-shelf-picker-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.widget-shelf-picker-empty {
+  grid-column: 1 / -1;
+  padding: 16px 6px;
+  font-size: var(--fs-11-5);
+  opacity: 0.55;
+  text-align: center;
+}
+
+.widget-shelf-picker-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  min-width: 0;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--rad-8);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition-property: background-color, border-color;
+  transition-duration: var(--dur-fx-xfast, 0.12s);
+  transition-timing-function: var(--ease-out, ease-out);
+}
+
+.widget-shelf-picker-item.active,
+.widget-shelf-picker-item:hover {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  border-color: var(--line);
+}
+
+.widget-shelf-picker-name {
+  font-size: var(--fs-12);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 双列卡片里不再单列描述；保留节点供 title/无障碍使用。 */
+.widget-shelf-picker-desc {
+  display: none;
+}
+
+/* ══ 减少动态 ══
+   展开面板入场与选择器出入场都是位移/淡入，减少动态时一并关掉；出场动画由
+   引擎读 prefers-reduced-motion 直接落位（见 ShelfShell）。
+   写在声明 animation 的同一文件里：跨文件对同一声明写异值会被 CS-5 棘轮判红。 */
+html[data-reduce-motion="1"] .widget-shelf-expanded,
+html[data-reduce-motion="1"] .widget-shelf-picker {
+  animation: none;
+}

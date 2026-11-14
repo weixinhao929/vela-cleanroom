@@ -1,0 +1,79 @@
+/**/
+
+/* ------------------------------------------------------------------ */
+/* ParticleText：许可证页粒子文字                                        */
+/* ------------------------------------------------------------------ */
+
+.rb-particle-text {
+  display: block;
+  width: 100%;
+  touch-action: none;
+}
+
+/* ------------------------------------------------------------------ */
+/* Magic Bento：增强模式下的设置分区卡片（::before 已被 Spotlight 占用）。
+   边框光束 / 光斑跟随 = pointerFollow 特效，与 feature-fx.css 同一逐效开关门控。 */
+/* ------------------------------------------------------------------ */
+
+/* 不再对 .tm-section 施加磁吸 transform（会创建层叠上下文压住下拉菜单，
+   且漂移导致点击偏移）；仅保留边框光束与边框色过渡。 */
+html[data-fx="1"]:not([data-fx-off~="pointerFollow"]) .tm-section {
+  transition: border-color var(--dur-fx-slow, 0.3s) var(--ease-fx, ease);
+}
+
+html[data-fx="1"]:not([data-fx-off~="pointerFollow"]) .tm-section::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+  /* 边框光束：鼠标位置附近的一圈主色描边（--mx/--my 由 FxController 写入）。 */
+  background: radial-gradient(
+    260px circle at var(--mx, -300px) var(--my, -300px),
+    color-mix(in srgb, var(--accent) 34%, transparent),
+    transparent 72%
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  padding: 1.2px;
+  opacity: 0;
+  transition: opacity var(--dur-fx-slow, 0.3s) var(--ease-fx, ease);
+}
+
+html[data-fx="1"]:not([data-fx-off~="pointerFollow"]) .tm-section:hover::after {
+  opacity: 1;
+}
+
+html[data-fx="1"]:not([data-fx-off~="pointerFollow"]) .tm-section:hover {
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--line));
+}
+
+/* 预设卡片：Bento 光斑跟随（小卡用更小的光斑）。 */
+html[data-fx="1"]:not([data-fx-off~="pointerFollow"]) .tm-preset-card {
+  position: relative;
+}
+
+html[data-fx="1"]:not([data-fx-off~="pointerFollow"]) .tm-preset-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(
+    120px circle at var(--mx, 50%) var(--my, 50%),
+    color-mix(in srgb, var(--ink) 10%, transparent),
+    transparent 70%
+  );
+  opacity: 0;
+  transition: opacity var(--dur-fx-slow, 0.3s) var(--ease-fx, ease);
+}
+
+html[data-fx="1"]:not([data-fx-off~="pointerFollow"]) .tm-preset-card:hover::after {
+  opacity: 1;
+}

@@ -1,0 +1,24 @@
+{
+  "general": {
+    "language": "简体中文",
+    "doubleTapSummon": { "enabled": false, "key": "ctrl" },
+    "superPanel": { "enabled": false, "durationMs": 500 },
+    "taskbar": { "enabled": false },
+    "media": { "pauseOthers": false, "blockedSessions": [] }
+  },
+  "extra": {
+    "antiCapture": false
+  },
+  "notifications": {
+    "systemListener": true,
+    "pushEnabled": false,
+    "pushPort": 47310,
+    "ingestEnabled": false,
+    "todoistEnabled": false,
+    "todoistIntervalSec": 60,
+    "todoistConfirmGate": true,
+    "todoistConflictPolicy": "poll-wins",
+    "todoistPushEnabled": false,
+    "todoistPushDelete": false
+  }
+}

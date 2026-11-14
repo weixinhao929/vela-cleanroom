@@ -1,0 +1,1766 @@
+/**
+ * 图库、习惯打卡、倒计时、邮件。
+ *
+ * R4 分层：component 层 / 桌面层窗口专属（设置窗不加载）。本片原属
+ * styles/widget.css 第 6734–8314 行，按分节注释切出。
+ *
+ * ⚠ 分片顺序参与层叠：聚合器 styles/widget.css 的 @import 顺序必须保持
+ *   shell.css → clock.css → shortcut.css → tools.css → panels.css → cards.css → timetable.css → chrome.css
+ *   同权重选择器的先后胜负依赖它（check-css-layers 守门）。
+ */
+
+/* === 图库 === */
+.gal {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+}
+/* ---- 图库 · 尺寸自适应 ----
+   缩略图网格固定三列：320 宽时每格 ~95px 合适，宽卡拉到 600 后每格变成
+   180px 反而显大且一屏只能看到少数几张。大卡改为四列，紧凑档收紧间距。 */
+:is(.widget-card, .widget-group-body)[data-compact="true"] .gal {
+  gap: 7px;
+}
+:is(.widget-card, .widget-group-body)[data-wsize="lg"] .gal-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.gal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.gal-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--ink);
+}
+.gal-title svg {
+  color: var(--accent);
+}
+.gal-count {
+  font-size: var(--fs-11);
+  color: var(--muted);
+  font-weight: 400;
+}
+.gal-add {
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  border-radius: var(--radius-ctl);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.gal-add:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+.gal-add:active {
+  transform: scale(0.94);
+}
+.gal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.gal-form input {
+  border: 1px solid var(--line);
+  background: var(--paper-soft);
+  color: var(--ink);
+  border-radius: var(--radius-ctl);
+  padding: 7px 10px;
+  font-size: var(--fs-12);
+  outline: none;
+  transition:
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    box-shadow var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.gal-form input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.gal-save {
+  border: 0;
+  background: var(--accent);
+  color: var(--btn-fg);
+  border-radius: var(--radius-ctl);
+  padding: 6px;
+  font-size: var(--fs-12);
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    filter var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.gal-save:hover {
+  filter: brightness(1.08);
+}
+.gal-save:active {
+  transform: scale(0.96);
+}
+.gal-grid {
+  flex: 1;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  align-content: start;
+}
+.gal-tile {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  cursor: pointer;
+  border: 1px solid var(--line);
+  transition:
+    border-radius var(--anim-dur, 0.25s) var(--ease-fx, ease),
+    border-color var(--dur-fx, 0.2s) var(--ease-fx, ease),
+    filter var(--dur-fx, 0.2s) var(--ease-fx, ease),
+    box-shadow var(--dur-fx, 0.2s) var(--ease-fx, ease);
+}
+/* G-4：透明悬浮窗内 hover 不用 transform（合成层空白），改描边 + 提亮反馈。 */
+.gal-tile:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  filter: brightness(1.05);
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--line) 35%, transparent);
+}
+.gal-tile.shape-square {
+  border-radius: var(--rad-4);
+}
+.gal-tile.shape-circle {
+  border-radius: 50%;
+}
+.gal-tile img,
+.gal-ph {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.gal-tile img {
+  opacity: 0;
+  transition: opacity var(--dur-fx-slow, 0.3s) var(--ease-out);
+}
+.gal-tile img[data-loaded="1"] {
+  opacity: 1;
+}
+.gal-label {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 4px 6px;
+  font-size: var(--fs-10);
+  color: var(--on-image, #fff);
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.55));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gal-del {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: var(--rad-6);
+  background: rgba(0, 0, 0, 0.45);
+  color: var(--on-image, #fff);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  transition:
+    opacity var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.gal-tile:hover .gal-del {
+  opacity: 1;
+}
+.gal-del:hover {
+  background: rgba(0, 0, 0, 0.65);
+}
+.gal-del:active {
+  transform: scale(0.9);
+}
+.gal-del.danger {
+  opacity: 1;
+  background: color-mix(in srgb, var(--danger) 85%, transparent);
+}
+.gal-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-dialog);
+  background: rgba(0, 0, 0, 0.6);
+  display: grid;
+  place-items: center;
+  padding: 40px;
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  animation: gal-viewer-in var(--dur-fx, 0.2s) var(--ease-out) both;
+}
+@keyframes gal-viewer-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.gal-viewer-card {
+  position: relative;
+  max-width: 80vw;
+  max-height: 80vh;
+  animation: gal-viewer-card-in var(--anim-dur, 0.25s) var(--ease-spring) both;
+}
+@keyframes gal-viewer-card-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.gal-viewer.is-closing {
+  animation: gal-viewer-out var(--dur-fx-fast, 0.15s) var(--ease-in) forwards;
+  pointer-events: none;
+}
+.gal-viewer.is-closing .gal-viewer-card {
+  animation: gal-viewer-card-out var(--dur-fx-fast, 0.15s) var(--ease-in) forwards;
+}
+@keyframes gal-viewer-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes gal-viewer-card-out {
+  to {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+.gal-viewer-card img,
+.gal-viewer-ph {
+  max-width: 80vw;
+  max-height: 80vh;
+  border-radius: var(--radius-md);
+  object-fit: contain;
+  background: linear-gradient(135deg, var(--surface-hover), var(--paper-solid));
+}
+/* 翻页方向性滑入：img 以 key=photo.id 重挂（切换图片必然重挂），配合
+   data-dir 播对应方向的滑入——此前靠重挂硬换图。 */
+.gal-viewer-card img.gal-page-in {
+  animation: gal-page-in var(--dur-fx, 0.2s) var(--ease-out) backwards;
+}
+.gal-viewer-card img.gal-page-in[data-dir="-1"] {
+  animation-name: gal-page-in-back;
+}
+@keyframes gal-page-in {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+}
+@keyframes gal-page-in-back {
+  from {
+    opacity: 0;
+    transform: translateX(-18px);
+  }
+}
+.gal-viewer-label {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  color: var(--on-image, #fff);
+  font-size: var(--fs-13);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+}
+.gal-viewer-close {
+  position: absolute;
+  top: -12px;
+  right: -12px;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--paper-solid);
+  color: var(--ink);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  box-shadow: var(--shadow);
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-fast, 0.15s) var(--ease-out);
+}
+.gal-viewer-close:hover {
+  background: var(--surface-hover);
+}
+.gal-viewer-close:active {
+  transform: scale(0.9);
+}
+.gal-viewer-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--on-image, #fff) 15%, transparent);
+  color: var(--on-image, #fff);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  backdrop-filter: blur(6px);
+  transition: background var(--dur-fx-fast, 0.15s);
+}
+.gal-viewer-nav:hover {
+  background: color-mix(in srgb, var(--on-image, #fff) 30%, transparent);
+}
+.gal-viewer-nav.prev {
+  left: -52px;
+}
+.gal-viewer-nav.next {
+  right: -52px;
+}
+/* === 习惯打卡 === */
+.habit {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+}
+.habit-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.habit-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.habit-tool {
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  border-radius: var(--radius-ctl);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.habit-tool:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+.habit-tool:active {
+  transform: scale(0.94);
+}
+.habit-tool svg.on {
+  color: var(--accent);
+}
+
+.habit-heatmap-wrap {
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--paper-solid);
+  padding: 10px;
+  animation: habit-form-in var(--dur-fx, 0.2s) var(--ease-out) both;
+}
+.habit-heatmap-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--fs-10-5);
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+.habit-heatmap-legend {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+}
+.habit-heatmap {
+  display: flex;
+  gap: 2px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+.habit-heatmap-col {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.habit-heatmap-cell {
+  width: 9px;
+  height: 9px;
+  border-radius: var(--rad-2-5);
+  flex: none;
+  background: var(--paper-soft);
+  border: 1px solid var(--line-soft);
+  transition:
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out),
+    background var(--dur-fx-slow, 0.3s) var(--ease-fx, ease),
+    border-color var(--dur-fx-slow, 0.3s) var(--ease-fx, ease),
+    box-shadow var(--dur-fx-slow, 0.3s) var(--ease-fx, ease);
+}
+.habit-heatmap-cell:hover {
+  transform: scale(1.35);
+}
+.habit-heatmap-cell.future {
+  opacity: 0.25;
+}
+.habit-heatmap-cell.l1 {
+  background: color-mix(in srgb, var(--accent) 25%, var(--paper-soft));
+  border-color: transparent;
+}
+.habit-heatmap-cell.l2 {
+  background: color-mix(in srgb, var(--accent) 50%, var(--paper-soft));
+  border-color: transparent;
+}
+.habit-heatmap-cell.l3 {
+  background: color-mix(in srgb, var(--accent) 75%, var(--paper-soft));
+  border-color: transparent;
+}
+.habit-heatmap-cell.l4 {
+  background: var(--accent);
+  border-color: var(--accent);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+.habit-heatmap-legend .habit-heatmap-cell {
+  cursor: default;
+}
+.habit-heatmap-legend .habit-heatmap-cell:hover {
+  transform: none;
+}
+.habit-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--ink);
+}
+.habit-title svg {
+  color: var(--accent);
+}
+.habit-count {
+  font-size: var(--fs-11);
+  color: var(--muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.habit-add {
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  border-radius: var(--radius-ctl);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.habit-add:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+.habit-add:active {
+  transform: scale(0.94);
+}
+.habit-form {
+  display: flex;
+  gap: 6px;
+  animation: habit-form-in var(--dur-fx, 0.2s) var(--ease-out) both;
+}
+@keyframes habit-form-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.habit-form input {
+  flex: 1;
+  border: 1px solid var(--line);
+  background: var(--paper-soft);
+  color: var(--ink);
+  border-radius: var(--rad-9);
+  padding: 8px 12px;
+  font-size: var(--fs-12);
+  min-width: 0;
+  outline: none;
+  transition:
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    box-shadow var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.habit-form input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.habit-save {
+  border: 0;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  color: var(--btn-fg);
+  border-radius: var(--rad-9);
+  padding: 7px 14px;
+  font-size: var(--fs-12);
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    filter var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.habit-save:hover {
+  filter: brightness(1.08);
+}
+.habit-save:active {
+  transform: scale(0.97);
+}
+.habit-list {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* ---- 习惯打卡 · 尺寸自适应 ----
+   热力图是「看趋势」的次级面板：26 周 × (9+2)px 加内边距至少占 100px 高。
+   在 300×320 的默认卡里它占去近三分之一，而列表才是主功能；横条卡更是
+   放不下。紧凑档收紧节奏，极小 / 横条档让热力图退场（打卡不受影响）。 */
+:is(.widget-card, .widget-group-body)[data-compact="true"] .habit {
+  gap: 7px;
+}
+:is(.widget-card, .widget-group-body)[data-compact="true"] .habit-item {
+  padding: 6px 8px;
+  gap: 8px;
+}
+:is(.widget-card, .widget-group-body)[data-compact="true"] .habit-heatmap-wrap {
+  padding: 7px;
+}
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .habit-heatmap-wrap,
+:is(.widget-card, .widget-group-body)[data-waxis="wide"] .habit-heatmap-wrap {
+  display: none;
+}
+/* 极小档：头部工具按钮 28px 在 180 宽卡里占掉一行的一半，降到 24 */
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .habit-tool {
+  width: 24px;
+  height: 24px;
+}
+.habit-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-soft);
+  background: var(--paper-solid);
+  transition:
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    box-shadow var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+  animation: habit-item-in var(--dur-fx, 0.2s) var(--ease-out) backwards;
+}
+@keyframes habit-item-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.habit-item:hover {
+  border-color: var(--line);
+  box-shadow:
+    0 3px 10px color-mix(in srgb, var(--line) 35%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--ink) 8%, transparent);
+}
+.habit-item.done {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+}
+.habit-check {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--rad-7);
+  flex-shrink: 0;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--btn-fg);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+/* G-4：hover 只走描边（桌面画布禁 transform hover）；transform 过渡留给 :active。 */
+.habit-check:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.habit-item.done .habit-check {
+  background: var(--accent);
+  border-color: var(--accent);
+  animation: habit-check-pop var(--dur-fx-slow, 0.3s) var(--ease-out);
+}
+@keyframes habit-check-pop {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.22);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+.habit-name {
+  flex: 1;
+  font-size: var(--fs-13);
+  color: var(--ink);
+  transition:
+    color var(--dur-fx, 0.2s) var(--ease-fx, ease),
+    text-decoration var(--dur-fx, 0.2s) var(--ease-fx, ease);
+}
+.habit-item.done .habit-name {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+/* FL-04：`display` 归属 widget-anim.css（effects 层，在本分片之后加载）——
+   它把 `.habit-streak` 定为 inline-flex（连续天数与习惯名同排），此处曾写
+   `display: flex`（块级），被后者整条压制为死声明，已删。字号/颜色/间距
+   仍留在这里（这两处值一致，非死声明），widget-anim 只负责 display 与动画。 */
+.habit-streak {
+  font-size: var(--fs-11);
+  color: var(--muted);
+  flex-shrink: 0;
+  align-items: center;
+  gap: 3px;
+}
+.habit-streak-icon {
+  font-size: var(--fs-12);
+  /* 四.2：连胜点亮变琥珀色走过渡（规则的 color 变化定义在 widget-anim.css）。 */
+  transition: color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.habit-week {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  padding: 0 2px;
+}
+.habit-week-dot {
+  position: relative;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--line-soft);
+  box-shadow: inset 0 0 0 1px var(--line);
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    box-shadow var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-fast, 0.15s) var(--ease-out);
+}
+.habit-week-dot.on {
+  background: var(--accent);
+  box-shadow: none;
+  transform: scale(1.15);
+}
+/* 已完成点加空心环（形状差异），不只靠颜色区分。四.2：空心环改常驻 ::after
+   + opacity 过渡——原「.on 才创建伪元素」让背景瞬现且无处挂过渡。 */
+.habit-week-dot::after {
+  content: "";
+  position: absolute;
+  inset: 1px;
+  border-radius: 50%;
+  background: var(--paper-solid);
+  opacity: 0;
+  transition: opacity var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.habit-week-dot.on::after {
+  opacity: 1;
+}
+.habit-del {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0;
+  display: grid;
+  place-items: center;
+  transition:
+    opacity var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+  border-radius: var(--rad-6);
+}
+.habit-item:hover .habit-del,
+.habit-del:focus-visible {
+  opacity: 1;
+}
+.habit-del:hover {
+  color: var(--danger);
+  background: var(--surface-soft);
+}
+.habit-del:active {
+  transform: scale(0.9);
+}
+.habit-del.danger {
+  color: var(--danger);
+  opacity: 1;
+}
+
+.habit-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.habit-row.is-closing {
+  animation: habit-item-out var(--dur-fx, 0.2s) var(--ease-in) both;
+}
+.habit-item.expanded {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+.habit-pin-icon {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.habit-row-btn {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--rad-6);
+  transition:
+    opacity var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.habit-item:hover .habit-row-btn,
+.habit-row-btn:focus-visible {
+  opacity: 1;
+}
+.habit-row-btn:hover {
+  color: var(--ink);
+  background: var(--surface-soft);
+}
+.habit-row-btn:active {
+  transform: scale(0.9);
+}
+.habit-row-btn.on {
+  opacity: 1;
+  color: var(--accent);
+}
+.habit-streak.met {
+  color: var(--accent);
+}
+.habit-week-target {
+  font-size: var(--fs-10);
+  color: var(--muted);
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border-radius: var(--rad-6);
+  background: var(--surface-soft);
+  border: 1px solid var(--line-soft);
+  font-variant-numeric: tabular-nums;
+}
+.habit-week-target.met {
+  color: var(--btn-fg);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.habit-stats {
+  display: flex;
+  gap: 12px;
+  font-size: var(--fs-10-5);
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+.habit-stats b {
+  color: var(--ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.habit-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px 10px;
+  border-radius: var(--rad-10);
+  border: 1px dashed var(--line);
+  background: color-mix(in srgb, var(--paper-solid) 70%, transparent);
+  animation: habit-form-in var(--dur-fx, 0.2s) var(--ease-out) both;
+}
+.habit-panel-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.habit-panel-label {
+  font-size: var(--fs-11);
+  color: var(--muted);
+  flex-shrink: 0;
+  width: 32px;
+}
+.habit-panel input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--line);
+  background: var(--paper-solid);
+  color: var(--ink);
+  border-radius: var(--radius-ctl);
+  padding: 4px 8px;
+  font-size: var(--fs-12);
+}
+.habit-panel input:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+.habit-panel input[type="time"] {
+  width: 92px;
+  flex: 0 0 auto;
+}
+.habit-chips {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.habit-chip {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  border-radius: var(--rad-7);
+  padding: 3px 8px;
+  font-size: var(--fs-11);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  transition:
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.habit-chip:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+.habit-chip:active {
+  transform: scale(0.94);
+}
+.habit-chip.on {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 10%, var(--paper-solid));
+  border-color: color-mix(in srgb, var(--ink) 60%, transparent);
+}
+.habit-panel-grid {
+  display: flex;
+  gap: 3px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+.habit-patch-col {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 2px;
+  border-radius: var(--rad-5);
+}
+.habit-patch-col.hit {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.habit-patch-cell {
+  width: 11px;
+  height: 11px;
+  border-radius: var(--rad-3);
+  cursor: pointer;
+  padding: 0;
+  border: 1px solid var(--line);
+  background: var(--paper-soft);
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    box-shadow var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+/* G-4：hover 预览改为 tint 底色（11px 小格 scale(1.3) 既闪又遮邻格）。 */
+.habit-patch-cell:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.habit-patch-cell:active:not(:disabled) {
+  transform: scale(0.95);
+}
+.habit-patch-cell:disabled {
+  opacity: 0.2;
+  cursor: default;
+}
+.habit-patch-cell.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  box-shadow: 0 0 5px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.habit-panel-tip {
+  font-size: var(--fs-10);
+  color: var(--muted);
+}
+@keyframes habit-item-out {
+  to {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+}
+/* === 倒计时 === */
+.cd {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  align-items: center;
+  height: 100%;
+}
+/* 模式切换舞台：计时 ↔ 倒数日以 key 重挂播轻交叉上浮（此前两个 return 分支
+   硬切）；布局承接原 .cd 的纵向 gap，成员排布不变。 */
+.cd-mode-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  align-items: center;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  animation: cd-stage-in var(--dur-fx, 0.2s) var(--ease-out) backwards;
+}
+@keyframes cd-stage-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.cd-ring {
+  position: relative;
+  width: 160px;
+  height: 160px;
+  margin-top: 6px;
+}
+.cd-ring-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+}
+.cd-ring-track {
+  fill: var(--paper-soft);
+  stroke: var(--line);
+  stroke-width: 2;
+}
+.cd-ring-progress {
+  fill: none;
+  stroke-width: 7;
+  stroke-linecap: round;
+
+  transition: stroke-dashoffset var(--dur-spatial, 0.5s) linear;
+  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--accent) 40%, transparent));
+}
+.cd-ring-tip {
+  fill: var(--accent);
+  stroke: var(--paper-solid);
+  stroke-width: 2;
+}
+/* 倒计时运行中的呼吸脉冲属纯氛围动效：受「特效管理→氛围动效」总闸门控
+   （常驻循环在透明窗口上各占一张合成层，同屏多组件时层积效应明显）。 */
+html:not([data-fx-off~="ambientMotion"]) .cd-ring.running .cd-ring-progress {
+  animation: cd-pulse 2.6s ease-in-out infinite;
+}
+html:not([data-fx-off~="ambientMotion"]) .cd-ring.running .cd-ring-tip {
+  animation: cd-tip-pulse 2.6s ease-in-out infinite;
+}
+
+@keyframes cd-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.8;
+  }
+}
+@keyframes cd-tip-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+.cd-ring-inner {
+  position: absolute;
+  inset: 12px;
+  border-radius: 50%;
+  background: var(--paper-solid);
+  box-shadow: inset 0 0 0 1px var(--line);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+.cd-time {
+  font:
+    600 var(--fs-32)/1 Outfit,
+    sans-serif;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.cd-digit {
+  display: inline-block;
+  animation: cd-digit-in 0.24s var(--ease-out) backwards;
+}
+@keyframes cd-digit-in {
+  from {
+    opacity: 0;
+    transform: translateY(-0.32em);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.cd-ico {
+  display: inline-grid;
+  place-items: center;
+  animation: w-fade-in var(--dur-fx, 0.2s) var(--ease-out);
+}
+.cd-state {
+  font-size: var(--fs-11);
+  color: var(--muted);
+}
+.cd-presets {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.cd-preset {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  border-radius: var(--radius-pill);
+  padding: 5px 12px;
+  font-size: var(--fs-12);
+  cursor: pointer;
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.cd-preset:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+  background: var(--surface-soft);
+}
+.cd-preset:active {
+  transform: scale(0.94);
+}
+.cd-preset.active {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--ink);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+.cd-custom {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+}
+.cd-custom input {
+  flex: 1;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  border-radius: var(--radius-pill);
+  padding: 7px 14px;
+  font-size: var(--fs-12);
+  min-width: 0;
+  outline: none;
+  transition:
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    box-shadow var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.cd-custom input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.cd-apply {
+  border: 0;
+  background: var(--accent);
+  color: var(--btn-fg);
+  border-radius: var(--radius-pill);
+  padding: 7px 14px;
+  font-size: var(--fs-12);
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    filter var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.cd-apply:hover {
+  filter: brightness(1.08);
+}
+.cd-apply:active {
+  transform: scale(0.96);
+}
+.cd-controls {
+  display: flex;
+  gap: 8px;
+}
+.cd-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface-soft);
+  color: var(--ink);
+  border-radius: var(--radius-sm);
+  padding: 8px 16px;
+  font-size: var(--fs-12);
+  cursor: pointer;
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.cd-btn:hover {
+  background: var(--surface-active);
+  border-color: var(--line-strong);
+}
+.cd-btn:active {
+  transform: scale(0.96);
+}
+.cd-btn.primary {
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  color: var(--btn-fg);
+  border-color: transparent;
+  font-weight: 700;
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.cd-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* ---- 倒计时 · 尺寸自适应 ----
+   原实现里环径写死 160×160、纵向间距恒为 14px：最小尺寸（240×280）下
+   「环 / 预设 / 自定义 / 控制」四段合计约 350px，直接溢出成滚动；放大到
+   500×600 时环仍只有 160，四周空成一片。这里按卡片尺寸档收放环径与节奏，
+   横条卡片改成「环在左、控件在右」的双栏。 */
+:is(.widget-card, .widget-group-body)[data-wsize="lg"] .cd-ring {
+  width: 200px;
+  height: 200px;
+}
+:is(.widget-card, .widget-group-body)[data-wsize="md"] .cd-ring {
+  width: 140px;
+  height: 140px;
+}
+:is(.widget-card, .widget-group-body)[data-wsize="sm"] .cd-ring {
+  width: 120px;
+  height: 120px;
+}
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .cd-ring {
+  width: 96px;
+  height: 96px;
+  margin-top: 0;
+}
+/* 横条卡片（如 560×160）：环收到单行高度以内，否则整块被压扁溢出 */
+:is(.widget-card, .widget-group-body)[data-waxis="wide"] .cd-ring {
+  width: 88px;
+  height: 88px;
+  margin-top: 0;
+}
+/* 环缩小时内圈同步收边：inset 12px 在 96 环上会吃掉四分之一内径 */
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .cd-ring-inner,
+:is(.widget-card, .widget-group-body)[data-waxis="wide"] .cd-ring-inner {
+  inset: 8px;
+}
+/* 环径与数字字号联动：96 环里 fs-32 会把内圈顶满 */
+:is(.widget-card, .widget-group-body)[data-wsize="lg"] .cd-time {
+  font-size: var(--fs-40);
+}
+:is(.widget-card, .widget-group-body)[data-wsize="sm"] .cd-time {
+  font-size: var(--fs-26);
+}
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .cd-time,
+:is(.widget-card, .widget-group-body)[data-waxis="wide"] .cd-time {
+  font-size: var(--fs-19);
+}
+/* 区块节奏：紧凑档收紧一档，极小档再收一档（每档 4px，三项合计省 24px） */
+:is(.widget-card, .widget-group-body)[data-compact="true"] .cd,
+:is(.widget-card, .widget-group-body)[data-compact="true"] .cd-mode-stage {
+  gap: 10px;
+}
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .cd,
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .cd-mode-stage {
+  gap: 6px;
+}
+/* 紧凑档控件一起降高：预设胶囊与主按钮各降 2px 内边距，一行省出一个预设行 */
+:is(.widget-card, .widget-group-body)[data-compact="true"] .cd-preset {
+  padding: 4px 9px;
+  font-size: var(--fs-11);
+}
+:is(.widget-card, .widget-group-body)[data-compact="true"] .cd-btn {
+  padding: 6px 12px;
+}
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .cd-custom input,
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .cd-apply {
+  padding: 5px 10px;
+}
+/* 极小档：状态文字与环内留白一起收掉，保证环 + 数字仍完整可见 */
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .cd-state {
+  display: none;
+}
+/* 横条卡片：grid 让环跨满所有行，预设 / 自定义 / 控制留在右列纵向排布——
+   纯 CSS 无法把三个兄弟包成一组，grid 的自动放置正好表达「一左多右」。 */
+:is(.widget-card, .widget-group-body)[data-waxis="wide"] .cd-mode-stage {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 14px;
+  row-gap: 6px;
+  align-content: center;
+}
+:is(.widget-card, .widget-group-body)[data-waxis="wide"] .cd-ring {
+  grid-row: 1 / -1;
+  align-self: center;
+}
+:is(.widget-card, .widget-group-body)[data-waxis="wide"] .cd-presets,
+:is(.widget-card, .widget-group-body)[data-waxis="wide"] .cd-custom,
+:is(.widget-card, .widget-group-body)[data-waxis="wide"] .cd-controls {
+  justify-content: flex-start;
+}
+
+/* === 邮件 === */
+.mail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+}
+/* ---- 邮件 · 尺寸自适应 ----
+   列表已是 flex:1。紧凑档收紧头部与列表行高，让 260×260 的最小尺寸下
+   能看到三条邮件而不是两条。 */
+:is(.widget-card, .widget-group-body)[data-compact="true"] .mail {
+  gap: 7px;
+}
+:is(.widget-card, .widget-group-body)[data-compact="true"] .mail-tabs {
+  gap: 4px;
+}
+:is(.widget-card, .widget-group-body)[data-compact="true"] .mail-tab {
+  padding: 3px 8px;
+  font-size: var(--fs-11);
+}
+.mail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.mail-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--ink);
+}
+.mail-title svg {
+  color: var(--accent);
+}
+.mail-unread {
+  font-size: var(--fs-11);
+  color: var(--muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.mail-refresh {
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  border-radius: var(--radius-ctl);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition:
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.mail-refresh:hover:not(:disabled) {
+  color: var(--ink);
+}
+.mail-refresh:active:not(:disabled) {
+  transform: scale(0.92);
+}
+/* R2-4：`.mail-refresh.done` 的配色唯一所有者是 widget-anim.css（success 绿，
+   「已刷新」语义）；此处曾写 accent 版，被 effects 层同选择器压制为死声明，已删。 */
+.mail-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.mail-readall {
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  border-radius: var(--radius-ctl);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition:
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.mail-readall:hover:not(:disabled) {
+  color: var(--ink);
+}
+.mail-readall:active:not(:disabled) {
+  transform: scale(0.92);
+}
+.mail-readall:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.mail-tabs {
+  display: flex;
+  gap: 6px;
+}
+.mail-tab {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  border-radius: var(--rad-10);
+  padding: 4px 10px;
+  font-size: var(--fs-12);
+  cursor: pointer;
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.mail-tab:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+.mail-tab:active {
+  transform: scale(0.95);
+}
+.mail-tab.active {
+  background: var(--surface-active);
+  color: var(--ink);
+  border-color: var(--accent);
+}
+.mail-list {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+/* FL-04：`.mail-item` 的过渡**只在这里声明一次**（本分片在 window 层，
+   排在静态层 feature-animations.css 之后，同权重选择器这里胜）。原先
+   feature-animations.css 里另有一条 transform/opacity/background-color 的
+   transition，被本条整条覆盖成死声明——已删除，并把其中真正被消费的
+   `transform` 并到这里（`.mail-item:active` 的按压缩放需要它，
+   check-transitions 的 hover/active 门禁也要求基类声明）。 */
+.mail-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 10px;
+  border-radius: var(--rad-10);
+  border: 1px solid var(--line-soft);
+
+  border-left: 3px solid transparent;
+  background: var(--paper-solid);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-fast, 0.15s) var(--ease-spring);
+}
+.mail-item:hover {
+  border-color: var(--accent);
+  background: var(--surface-hover);
+}
+.mail-item.unread {
+  border-left-color: var(--accent);
+}
+
+.mail-item.is-closing {
+  animation: w-item-out var(--dur-fx, 0.2s) var(--ease-out) forwards;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.mail-item.is-new {
+  /* 一次性高亮渐隐：3s 太拖沓（重绘窗口拉长），1.5s 内完成淡出。 */
+  animation: an-mail-new 1.5s var(--ease-out, ease-out) forwards;
+}
+@keyframes an-mail-new {
+  0% {
+    background: color-mix(in srgb, var(--accent) 18%, var(--paper-solid));
+  }
+  60% {
+    background: color-mix(in srgb, var(--accent) 10%, var(--paper-solid));
+  }
+  100% {
+    background: var(--paper-solid);
+  }
+}
+
+/* 文件浏览目录加载骨架。 */
+.widget-files-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 2px 0;
+}
+.files-skeleton-row {
+  height: 30px;
+  border-radius: var(--rad-8);
+  flex: none;
+}
+.mail-account {
+  font-size: var(--fs-10);
+  color: var(--muted);
+}
+.mail-from {
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mail-subject {
+  font-size: var(--fs-12);
+  color: var(--ink);
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mail-preview {
+  font-size: var(--fs-11);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mail-time {
+  font-size: var(--fs-10);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.mail-ic {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  color: var(--accent);
+}
+.mail-ic.read {
+  color: var(--muted);
+}
+.mail-error {
+  padding: 10px 12px;
+  border-radius: var(--radius-ctl);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+  font-size: var(--fs-11);
+  line-height: 1.5;
+}
+.mail-real-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 2px 0 6px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-10);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.mail-empty {
+  padding: 20px 0;
+  text-align: center;
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
+
+.sketch {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+}
+
+/* ---- 涂鸦板 · 尺寸自适应 ----
+   画布（.sketch-stage）已是 flex:1，这里只保证工具栏不抢画布：工具栏内
+   是 28px 按钮 + 色块 + 粗细滑条 + 右侧动作组，窄卡会换成两到三排。 */
+:is(.widget-card, .widget-group-body)[data-compact="true"] .sketch {
+  gap: 6px;
+}
+:is(.widget-card, .widget-group-body)[data-compact="true"] .sketch-toolbar {
+  padding: 4px 6px;
+  column-gap: 6px;
+  row-gap: 4px;
+}
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .sketch-tool,
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .sketch-act {
+  width: 24px;
+  height: 24px;
+}
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .sketch-color {
+  width: 16px;
+  height: 16px;
+}
+/* 极小档：粗细滑条与“画布主体”无关，让位给工具与画布 */
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .sketch-size {
+  display: none;
+}
+.sketch-toolbar {
+  display: flex;
+  align-items: center;
+  /* 列距 8px、行距 6px（换行后更紧，避免两排按钮各自撑高）。行距此前写在
+     timetable.css 的增强块里，与这里的 gap 简写形成同属性异值死声明
+     （R4 切片后由 CS-5 对账暴露），现收成单一事实源。 */
+  column-gap: 8px;
+  row-gap: 6px;
+  flex-wrap: wrap;
+  padding: 6px 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--rad-10);
+  background: var(--paper-solid);
+}
+.sketch-tools {
+  display: flex;
+  gap: 4px;
+}
+.sketch-tool {
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  border-radius: var(--radius-ctl);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.sketch-tool:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+.sketch-tool:active {
+  transform: scale(0.94);
+}
+.sketch-tool.active {
+  background: var(--surface-active);
+  color: var(--ink);
+  border-color: var(--accent);
+}
+.sketch-colors {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+.sketch-color {
+  width: 18px;
+  height: 18px;
+  border-radius: var(--rad-6);
+  border: 1px solid var(--line);
+  cursor: pointer;
+  padding: 0;
+  transition:
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    outline-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.sketch-color:hover {
+  transform: scale(1.15);
+  border-color: var(--line-strong);
+}
+.sketch-color.active {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.sketch-size {
+  display: flex;
+  align-items: center;
+}
+.sketch-size input {
+  width: 60px;
+}
+/* 小组件内嵌滑条（M3Slider 视觉语言的纯 CSS 版）：widget 层不引入 motion
+   chunk（bundle 隔离设计），取其厚轨 + 描边圆 thumb + hover 反馈语言。
+   消费：取色器 alpha、画笔粗细。 */
+.widget-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--ink) 14%, transparent);
+  outline: none;
+  cursor: pointer;
+}
+.widget-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  border: 2px solid var(--paper-solid);
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--ink) 24%, transparent);
+  transition: transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.widget-range:hover::-webkit-slider-thumb,
+.widget-range:active::-webkit-slider-thumb {
+  transform: scale(1.12);
+}
+.widget-range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  border: 2px solid var(--paper-solid);
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--ink) 24%, transparent);
+  transition: transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.widget-range:hover::-moz-range-thumb,
+.widget-range:active::-moz-range-thumb {
+  transform: scale(1.12);
+}
+.widget-range::-moz-range-track {
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--ink) 14%, transparent);
+}
+.sketch-actions {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}
+.sketch-act {
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  border-radius: var(--radius-ctl);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.sketch-act:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+.sketch-act:active {
+  transform: scale(0.94);
+}
+.sketch-act.danger:hover {
+  color: var(--danger);
+}
+.sketch-act:disabled {
+  opacity: 0.35;
+  cursor: default;
+  transform: none;
+}
+.sketch-act:disabled:hover {
+  color: var(--muted);
+  border-color: var(--line);
+}
+.sketch-stage {
+  flex: 1;
+  min-height: 0;
+  border: 1px dashed var(--line-soft);
+  border-radius: var(--rad-10);
+  overflow: hidden;
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+.sketch-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: crosshair;
+  touch-action: none;
+}

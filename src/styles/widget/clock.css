@@ -1,0 +1,421 @@
+/**
+ * 时钟（模拟 / 数字 / 翻页）、世界时钟、模拟表盘、秒表。
+ * 字号走 --clock-scale 倍率，容器查询基准在 .widget-clock 上。
+ *
+ * R4 分层：component 层 / 桌面层窗口专属（设置窗不加载）。本片原属
+ * styles/widget.css 第 1712–2059 行，按分节注释切出。
+ *
+ * ⚠ 分片顺序参与层叠：聚合器 styles/widget.css 的 @import 顺序必须保持
+ *   shell.css → clock.css → shortcut.css → tools.css → panels.css → cards.css → timetable.css → chrome.css
+ *   同权重选择器的先后胜负依赖它（check-css-layers 守门）。
+ */
+
+/* === 时钟 === */
+.widget-clock {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  /* safe center：内容放得下时居中，放不下（多时区世界时钟）时退化为
+     顶部对齐——纯 center 在溢出场景会把首行推到可视区之外且滚不到。 */
+  justify-content: safe center;
+  align-items: center;
+  gap: 8px;
+  position: relative;
+  container-type: inline-size;
+}
+
+/* ---- 时钟 · 尺寸自适应 ----
+   时间字号已由 cqw 随宽度缩放，这里补「形状」与「世界时钟行」的两层适配。 */
+/* 横条卡片（如 400×160）：时间与日期并排。纵向堆叠时日期会被推出可视区，
+   而横条卡片恰恰是时钟最常见的摆法之一。 */
+:is(.widget-card, .widget-group-body)[data-waxis="wide"] .widget-clock {
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: center;
+}
+/* 世界时钟：卡片矮于三行时允许自身滚动（外层 body 已滚，这里只防挤压变形） */
+.clock-world {
+  min-height: 0;
+  max-height: 100%;
+  overflow: hidden auto;
+}
+:is(.widget-card, .widget-group-body)[data-compact="true"] .clock-world-row {
+  padding: 1px 0;
+  gap: 8px;
+}
+/* 极小档：世界时钟行间距收到最紧，多城市也不易滚动 */
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .clock-world {
+  gap: 2px;
+}
+/* 秒表视图：按钮在极小档降一档内边距（三枚按钮横排，窄卡会换行撑高） */
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .clock-stopwatch-btn {
+  padding: 3px 10px;
+  font-size: var(--fs-11);
+}
+:is(.widget-card, .widget-group-body)[data-compact="true"] .clock-stopwatch {
+  gap: 8px;
+}
+
+.widget-clock-time {
+  font:
+    200 clamp(28px, 22cqw, 72px)/1 "Segoe UI Light",
+    "Microsoft YaHei Light",
+    sans-serif;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  font-size: calc(clamp(28px, 22cqw, 72px) * var(--clock-scale, 1));
+}
+.widget-clock-time.compact {
+  font-size: calc(clamp(24px, 16cqw, 52px) * var(--clock-scale, 1));
+}
+.widget-clock-time.loose {
+  font-size: calc(clamp(36px, 26cqw, 88px) * var(--clock-scale, 1));
+}
+.widget-clock-date {
+  /* W-005 续：日期同样跟随字号滑杆——此前只缩时间，调大号后日期显得过小。 */
+  font-size: calc(var(--fs-14) * var(--clock-scale, 1));
+  color: var(--muted);
+}
+
+.widget-card:has(.widget-clock.transparent) {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.widget-card:has(.widget-clock.transparent):hover,
+.widget-card:has(.widget-clock.transparent).hovered {
+  border-color: transparent;
+  box-shadow: none;
+}
+.widget-card:has(.widget-clock.transparent).editing {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.widget-card:has(.widget-clock.transparent) .widget-card-body {
+  padding: 4px;
+}
+/* 时钟设置按钮 */
+.clock-settings-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  transition:
+    opacity var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.widget-clock:hover .clock-settings-btn,
+.clock-settings-btn:focus-visible {
+  opacity: 1;
+}
+.clock-settings-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.clock-settings-btn:hover {
+  background: var(--surface-soft);
+  color: var(--ink);
+}
+
+/* Q-9（第四轮审查修复）：原时钟自搓设置弹层整族样式已删除（.clock-settings-popover
+   及其 title/row/select/group、.clock-style-pills、.clock-zone-*、.clock-scale-*、
+   @keyframes clock-popover-in）——ClockWidget 注释自证已改用 B1 统一就地配置弹层
+   （WidgetConfigPopover），全语料 0 引用；仅 .clock-settings-btn 齿轮按钮存活。 */
+/* === 时钟增强（W-001~006）：世界时钟 / 模拟表盘 / 秒表 === */
+
+.clock-world {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+}
+.clock-world-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 2px;
+}
+.clock-world-row + .clock-world-row {
+  border-top: 1px dashed var(--line);
+}
+.clock-world-row {
+  animation: rb-fade-slide var(--dur-fx, 0.2s) var(--ease-out) backwards;
+  animation-delay: calc(min(var(--sti, 0), 12) * var(--anim-dur) * 0.12);
+}
+.clock-world-city {
+  /* W-005 续：城市名跟随字号滑杆（时间本就带 --clock-scale，城市名不跟会脱节）。 */
+  font-size: calc(var(--fs-12) * var(--clock-scale, 1));
+  color: var(--muted);
+  white-space: nowrap;
+}
+.clock-world-time {
+  font:
+    300 calc(clamp(16px, 13cqw, 34px) * var(--clock-scale, 1))/1.1 "Segoe UI Light",
+    "Microsoft YaHei Light",
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* W-002 模拟表盘 */
+.clock-analog {
+  width: min(72cqw, 78%);
+  max-width: 240px;
+  aspect-ratio: 1;
+}
+.clock-analog-face {
+  fill: color-mix(in srgb, var(--ink) 3%, transparent);
+  stroke: var(--line);
+  stroke-width: 1.5;
+}
+.clock-analog-num {
+  fill: var(--ink);
+  /* W-005 续：表盘数字跟随字号滑杆——模拟表盘此前完全没有字号入口，
+     用户切到表盘后滑杆毫无反应（数值是 viewBox 用户单位，随 SVG 等比缩放）。 */
+  font-size: calc(var(--fs-9) * var(--clock-scale, 1));
+  font-weight: 600;
+  font-family: "Segoe UI", sans-serif;
+}
+.clock-analog-tick {
+  stroke: color-mix(in srgb, var(--ink) 25%, transparent);
+  stroke-width: 0.8;
+}
+.clock-analog-tick.major {
+  stroke: color-mix(in srgb, var(--ink) 55%, transparent);
+  stroke-width: 1.6;
+}
+
+.clock-analog-hand {
+  stroke: var(--ink);
+  stroke-width: 3.4;
+  stroke-linecap: round;
+  transition: transform var(--dur-clock-hand) var(--ease-clock-hand);
+}
+.clock-analog-hand.minute {
+  stroke-width: 2.4;
+}
+.clock-analog-hand.second {
+  stroke: var(--accent);
+  stroke-width: 1.2;
+  /* 秒针 1Hz 步进 6°，配过冲曲线会每秒「跳过头再弹回」（D11 同一教训，
+     时/分针已改无过冲曲线，此处对齐）；0.18s 快速 ease-out 是利落的石英跳秒。 */
+  transition: transform var(--dur-fx, 0.2s) var(--ease-clock-hand);
+}
+.clock-analog-pin {
+  fill: var(--accent);
+}
+/* W-003 秒表 + 表冠切换按钮 */
+.clock-stopwatch {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.clock-stopwatch-time {
+  font:
+    200 calc(clamp(24px, 18cqw, 56px) * var(--clock-scale, 1))/1 "Segoe UI Light",
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.clock-stopwatch-actions {
+  display: flex;
+  gap: 8px;
+}
+.clock-stopwatch-btn {
+  border: 1px solid var(--line);
+  background: var(--surface-soft);
+  color: var(--ink);
+  border-radius: var(--radius-ctl);
+  padding: 4px 14px;
+  font-size: var(--fs-12);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.clock-stopwatch-btn:hover {
+  border-color: var(--accent);
+}
+.clock-stopwatch-btn.stop {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--btn-fg);
+}
+.clock-crown-btn {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--rad-7);
+  background: var(--surface-soft);
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.widget-clock:hover .clock-crown-btn,
+.clock-crown-btn:focus-visible {
+  opacity: 1;
+}
+.clock-crown-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.clock-crown-btn:hover {
+  color: var(--ink);
+}
+.clock-crown-btn.active {
+  opacity: 1;
+  color: var(--accent);
+}
+
+.widget-sysbar {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  /* safe center：项目多到超出宽度时退化为左对齐，而不是两端同时裁掉 */
+  justify-content: safe center;
+  gap: 14px;
+  font-size: var(--fs-13);
+  font-weight: 500;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* ---- 系统监控栏 · 尺寸自适应 ----
+   这是最扁的一类卡片（默认 560×60、最小 320×48）。字号档由 fs-xs / fs-sm /
+   fs-md 类按内容长度自行选择，这里不能覆写 font-size（同属性会压掉内容侧
+   的自适应），只收项目间距：14px 的间隔在 320 宽的卡里会把四个指标推到
+   第二行。 */
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .widget-sysbar {
+  gap: 9px;
+}
+:is(.widget-card, .widget-group-body)[data-wsize="sm"] .widget-sysbar {
+  gap: 12px;
+}
+.widget-sysbar .sep {
+  color: var(--muted-2);
+  opacity: 0.6;
+}
+
+/* P3-39：显示项清空（items: []）时卡片不该留一块空白玻璃——摘掉底板与描边，
+   只保留可拖动区域（编辑态仍靠全局 .editing 描边提示）。 */
+.widget-card:has(.widget-sysbar.is-empty) {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.widget-card:has(.widget-sysbar.is-empty):hover,
+.widget-card:has(.widget-sysbar.is-empty).hovered {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+/* 系统监控栏「透明（无底板）」（对齐时钟/音乐 transparent 同款）：背景、
+   边框、投影、毛玻璃全部摘掉，只留监控文字条本身；悬停不再浮现卡片轮廓，
+   编辑模式保留强调色描边方便拖动调整位置。小字直接压在壁纸上，补一层
+   纯色细描边提升可读性（随主题前景色）。 */
+.widget-card:has(.widget-sysbar.transparent) {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.widget-card:has(.widget-sysbar.transparent):hover,
+.widget-card:has(.widget-sysbar.transparent).hovered {
+  border-color: transparent;
+  box-shadow: none;
+}
+.widget-card:has(.widget-sysbar.transparent).editing {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.widget-card:has(.widget-sysbar.transparent) .widget-card-body {
+  padding: 4px;
+}
+.widget-card:has(.widget-sysbar.transparent) .widget-sysbar {
+  text-shadow:
+    0 1px 1.5px color-mix(in srgb, var(--paper-solid, #000) 55%, transparent),
+    0 0 2px color-mix(in srgb, var(--paper-solid, #000) 35%, transparent);
+}
+
+.widget-sysbar.fs-xs {
+  font-size: var(--fs-11);
+  gap: 10px;
+}
+.widget-sysbar.fs-md {
+  font-size: var(--fs-15);
+  gap: 18px;
+}
+
+.widget-sysbar .sys-num.alert {
+  color: var(--danger);
+}
+.widget-sysbar .sys-num {
+  font-variant-numeric: tabular-nums;
+  transition: color var(--dur-fx-slow, 0.3s) var(--ease-fx, ease);
+}
+.sysbar-charge {
+  vertical-align: -1px;
+  margin-left: 2px;
+  color: var(--success);
+}
+
+.sysbar-trend {
+  position: fixed;
+  z-index: 60;
+  width: 148px;
+  padding: 8px 10px;
+  border-radius: var(--rad-10);
+  background: var(--paper-solid);
+  border: 1px solid var(--line);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--ink) 28%, transparent);
+  pointer-events: none;
+  animation: wm-menu-in var(--dur-fx-fast, 0.15s) var(--ease-out) both;
+  transform-origin: top left;
+}
+
+.sysbar-trend.is-closing {
+  animation: ctx-menu-out var(--dur-fx-xfast, 0.12s) var(--ease-in) forwards;
+}
+.sysbar-trend-title {
+  display: block;
+  font-size: var(--fs-10);
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.sysbar-trend .hw-spark {
+  height: 30px;
+}
+.sysbar-trend-range {
+  display: block;
+  font-size: var(--fs-9);
+  color: var(--muted-2);
+  margin-top: 3px;
+  text-align: right;
+}

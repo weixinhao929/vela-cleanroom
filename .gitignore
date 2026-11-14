@@ -1,0 +1,58 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+target/
+/release/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Local databases & backups
+*.db
+*.sqlite
+*.sqlite3
+backups/
+exports/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# Mimosa security-scan working artifacts (any depth)
+.mimosa/
+
+# TypeScript build info
+*.tsbuildinfo
+
+# Python bytecode
+__pycache__/
+
+# Theme authoring scratch
+.theme-tmp/
+
+# N-18：密钥材料绝不入库（更新链 Ed25519 签名私钥等）。泄漏门
+# 另有 BEGIN PRIVATE KEY 内容模式双保险。
+*.pem
+*.key
+release-keys/
+
+# N-30：覆盖率产物
+coverage/
+
+# 本地构建/审查/调试产物（含本机路径；不得进入导出与泄漏扫描）
+out/
+tmp/
+
+dist-audit/

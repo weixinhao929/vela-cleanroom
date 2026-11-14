@@ -1,0 +1,52 @@
+/* P2-8 任务栏网速条窗口（taskbar-net.html 独立入口）。
+   自 widget.css 拆出：该窗口是零交互常驻小窗，走精简入口（不加载
+   widget.css 的其余 250KB），只带这一屏样式。 */
+.taskbar-net {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-11);
+  /* 文字色收编为 token（此前 5 处 var(--text, #eaeaea) 回退从未有定义）。 */
+  --text: #eaeaea;
+  color: var(--text);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+  white-space: nowrap;
+  overflow: hidden;
+  user-select: none;
+  cursor: default;
+}
+/* FF-08：宽度实测层。根元素 `inset:0` 填满窗口，内容比窗窄时量根元素的
+   `scrollWidth` 只会得到窗宽本身（宽度棘轮：只增不减，换窄格式档位后窗宽
+   停在历史最大值）。改在 `width:max-content` 的内层上量 `offsetWidth`：
+   - `flex: none` —— 不被父级 flex 压缩，窗宽小于内容时也如实报出溢出宽度；
+   - `box-sizing: content-box` —— `offsetWidth` 如实包含左右 padding
+     （全局 `* { box-sizing: border-box }` 下 max-content 会把 padding 吃进内容）。
+   间距/padding 随之下沉到本层，根元素只负责居中与裁剪。 */
+.taskbar-net .taskbar-net-content {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  width: max-content;
+  flex: none;
+  box-sizing: content-box;
+}
+.taskbar-net .taskbar-net-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+}
+.taskbar-net .taskbar-net-arrow {
+  font-size: var(--fs-9);
+  opacity: 0.85;
+}
+.taskbar-net .taskbar-net-up .taskbar-net-arrow {
+  color: var(--accent, #7c8cf8);
+}
+.taskbar-net .taskbar-net-down .taskbar-net-arrow {
+  color: var(--accent-2, #4fc3f7);
+}

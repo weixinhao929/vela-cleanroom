@@ -1,0 +1,140 @@
+/**
+ * mini-md 组件附带样式（R4 分层：component 层，随组件加载而非随窗口）。
+ *
+ * 消费方：`src/lib/mini-md.tsx`（设置窗·更新页 Release 说明 / 桌面窗·便签
+ * 卡片）。这些规则原在 widget.css 的便签区，设置窗为了几个段落样式要背上
+ * 整份组件样式；抽到本文件后随模块按需到达。
+ *
+ * 约定：只写 `.md-*` 元素的盒模型 / 表面 / 排版；动效用 transition 长写。
+ */
+
+.md-body {
+  display: block;
+}
+
+.md-h1 {
+  font-size: var(--fs-14);
+  font-weight: 700;
+  margin: 2px 0;
+  color: var(--ink);
+}
+
+.md-h2 {
+  font-size: var(--fs-13);
+  font-weight: 700;
+  margin: 2px 0;
+  color: var(--ink);
+}
+
+.md-h3 {
+  font-size: var(--fs-12);
+  font-weight: 600;
+  margin: 1px 0;
+  color: var(--ink);
+  opacity: 0.9;
+}
+
+.md-list {
+  margin: 2px 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.md-list li {
+  font-size: var(--fs-13);
+  line-height: 1.45;
+}
+
+.md-task-list {
+  margin: 2px 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.md-task-list li {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: var(--fs-13);
+  line-height: 1.45;
+}
+
+.md-task-box {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  border-radius: var(--rad-4);
+  transform: translateY(1px);
+  border: 1px solid var(--line-strong);
+  display: inline-grid;
+  place-items: center;
+  font-size: var(--fs-9);
+  color: var(--btn-fg);
+  line-height: 1;
+}
+
+.md-task-list li.done .md-task-box {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.md-task-list li.done .md-task-text {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.md-code {
+  font-family: var(--font-mono, monospace);
+  font-size: var(--fs-11-5);
+  background: color-mix(in srgb, var(--accent) 10%, var(--paper-soft));
+  border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--line-soft));
+  border-radius: var(--rad-5);
+  padding: 0 4px;
+}
+
+.md-link {
+  color: var(--accent);
+  text-decoration: none;
+  border-bottom: 1px dashed color-mix(in srgb, var(--accent) 50%, transparent);
+}
+
+.md-link:hover {
+  border-bottom-style: solid;
+}
+
+.md-bold {
+  font-weight: 700;
+}
+
+.md-italic {
+  font-style: italic;
+}
+
+.md-tag {
+  transition: color var(--dur-fx) var(--ease-fx);
+  color: var(--accent);
+  font-weight: 600;
+  cursor: pointer;
+  border-bottom: 1px dashed color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+.md-tag:hover {
+  color: var(--accent-2);
+}
+
+.md-task-toggle {
+  transition: border-color var(--dur-fx) var(--ease-fx);
+  cursor: pointer;
+  font-size: var(--fs-10);
+  line-height: 1;
+  padding: 0;
+}
+
+.md-task-toggle:hover {
+  border-color: var(--accent);
+}

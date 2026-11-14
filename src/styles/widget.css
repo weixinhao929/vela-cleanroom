@@ -1,0 +1,28 @@
+/**
+ * 桌面小组件层样式聚合器（R4 分层：window 层 / 仅桌面层窗口）。
+ *
+ * 原先的单个大文件按组件切片，落在 ./widget/ 下。这里只保留 @import 顺序——
+ * CSS 规范保证 @import 按声明顺序参与层叠，vite build 会把它们收进同一份
+ * CSS 产物，运行时不会多打请求。
+ *
+ * FL-08：分片清单与条数**不要写在这里**——写死过一次（「8 片」「11,8xx 行」）
+ * 就必然与真实契约漂移。唯一真源是 scripts/check-css-layers.mjs 的
+ * COMPONENT_PARTS 表（顺序即本文件的 @import 顺序，门禁逐条比对），
+ * 分片行数/超限由同一门禁的 E5 检查并打印。
+ *
+ * 为什么不用「main.tsx 里逐条动态 import」：动态 import 的 CSS 由各自
+ * chunk 的 <link> 注入，落盘顺序不保证与源码顺序一致，而同权重选择器
+ * （:is(.widget-card, .widget-group-body) / .widget-clock-time 一族）的胜负恰好依赖它。
+ *
+ * 层序契约与门禁见 src/styles/README.md 与 scripts/check-css-layers.mjs。
+ */
+
+@import "./widget/shell.css";
+@import "./widget/clock.css";
+@import "./widget/shortcut.css";
+@import "./widget/tools.css";
+@import "./widget/panels.css";
+@import "./widget/cards.css";
+@import "./widget/timetable.css";
+@import "./widget/chrome.css";
+@import "./widget/shelf.css";

@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "satellite-min",
+  "description": "N-28（2026-10-07 审查第二轮）：四个卫星窗的最小权限集——taskbar-net（两个数字的常驻网速条）/ fullscreen（全屏专注钟）/ super-panel（超级面板）/ launcher（启动台：全屏瞬时浮层）。它们此前挂在 default 下白得 dialog + notification 两个插件面（quick-note.json 拆分时同批的漏网）：本组窗口的模块图内 plugin-dialog 与 plugin-notification 均不可达（入口只挂 useCrossWindowSettingsSync / 壁纸主题 / crash-log，无 notify handlers 与 file-dialog 消费），被注入时却能拉起文件对话框/发系统通知，与命令层的信任定级不一致。RW-09（2026-10-24 全局审查）：此前仍整包授予 core:default（含 tray/menu/webview/image/path/app/resources 面），与「最小权限集」的定位矛盾——被注入后能改写托盘菜单/枚举窗口。现按实际消费拆成 core:event（listen/unlisten/emit/emit-to：跨窗设置投影 `state:prefs`、番茄控制态 `state:focus`、onFocusChanged 的 tauri://focus）与 core:window:default（只读 getter 面）。P3-60（2026-10-25 复审）：**窗口写权限全部移除**——Tauri 2 的 allow-show / allow-hide / allow-set-focus / allow-minimize 等按 label 定位，`Window.getByLabel('任意')` 与 `getCurrentWindow()` 同权，被注入的启动台能弹/藏别的窗口。卫星窗只剩两件事需要写：首帧显示自己（改走 Rust 命令 self_window_action —— 只作用于调用者本窗）与关闭自己（allow-close 保留，无更窄替代）。start-dragging 保留给无边框拖拽区。自定义命令 IPC 不受 capability 门控（见 web-preview.json 说明），由命令级窗口闸门兜底。",
+  "windows": ["taskbar-net", "fullscreen", "super-panel", "launcher"],
+  "permissions": [
+    "core:event:default",
+    "core:window:default",
+    "core:window:allow-close",
+    "core:window:allow-start-dragging"
+  ]
+}

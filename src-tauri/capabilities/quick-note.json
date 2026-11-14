@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "quick-note",
+  "description": "W-067 全局速记窗：与命令层信任定级对齐的最小权限集。速记窗被命令闸门视为最低信任级（require_trusted 白名单不含它），此前挂在 default capability 下白得了 notification/dialog——dialog 允许该注入面拉起文件选择框，与信任定级不一致，收紧为实际所需。P3-59（2026-10-25 复审）：不再整包 core:default（含 tray/menu/webview/image/path/app 面），按实际消费拆为 core:event（listen/emit：便签 `state:layout` 切片与 `state:prefs` / tray:* / wallpaper:changed 订阅、本窗 emit）+ core:window:default（只读 getter 面）+ 逐个列出的窗口写操作：close、start-dragging（RW-06 无边框窗拖拽）。P2-14（2026-10-25 复审第二轮）：移除 allow-show / allow-set-focus / allow-unminimize——Tauri 2 的窗口写权限按 label 定位（getByLabel 不校验目标），被注入的最低信任窗因此能弹 / 抢焦点于任意窗口（含设置窗与桌面层）。本窗的首帧自显与关闭退场改走 Rust 命令 self_window_action（只作用于调用者本窗）；设置窗唤起改走 reopen_settings_window。托盘/菜单/网页视图/图片/路径面全部移除——本窗不消费；devtools 面同批移除。通知与文件对话框在速记窗的模块图内均不可达（plugin-notification 仅在 notifyUser 内懒加载且只被 primary widget 窗调用；file-dialog 只被设置页/小组件面板使用），故不授予。自定义命令 IPC 不受 capability 门控（见 web-preview.json 说明），由命令级窗口闸门兜底。",
+  "windows": ["quick-note"],
+  "permissions": [
+    "core:event:default",
+    "core:window:default",
+    "core:window:allow-close",
+    "core:window:allow-start-dragging"
+  ]
+}

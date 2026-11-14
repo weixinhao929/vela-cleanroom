@@ -1,0 +1,34 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Vela",
+  "version": "0.4.9",
+  "identifier": "com.cleanroom.focusdesk",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build && cd src-tauri && cargo build --release -p velatap && cargo build --release -p vela-hosts",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: asset: http://asset.localhost https://icons.duckduckgo.com https://www.google.com; media-src 'self' asset: http://asset.localhost blob:; connect-src 'self' ipc: http://ipc.localhost https://api.open-meteo.com https://geocoding-api.open-meteo.com https://air-quality-api.open-meteo.com https://archive-api.open-meteo.com https://lrclib.net https://open.er-api.com https://api.frankfurter.app https://speed.cloudflare.com https://www.gstatic.com https://ipwho.is https://api.ip.sb; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'",
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["$APPDATA/gallery/**", "$APPDATA/snip/**", "$APPDATA/*-dev/gallery/**", "$APPDATA/*-dev/snip/**"]
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "resources": {
+      "target/release/velatap.dll": "velatap.dll",
+      "target/release/taskbar-host.exe": "hosts/taskbar-host.exe",
+      "target/release/display-host.exe": "hosts/display-host.exe",
+      "target/release/capture-host.exe": "hosts/capture-host.exe",
+      "../src/assets/fonts/OFL-*.txt": "licenses/fonts/"
+    }
+  }
+}

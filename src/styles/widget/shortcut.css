@@ -1,0 +1,1641 @@
+/**
+ * 快捷方式卡片与文件夹磁贴 / 文件夹弹层 / 浏览态分页 / 文件夹预览小窗。
+ *
+ * R4 分层：component 层 / 桌面层窗口专属（设置窗不加载）。本片原属
+ * styles/widget.css 第 2060–3562 行，按分节注释切出。
+ *
+ * ⚠ 分片顺序参与层叠：聚合器 styles/widget.css 的 @import 顺序必须保持
+ *   shell.css → clock.css → shortcut.css → tools.css → panels.css → cards.css → timetable.css → chrome.css
+ *   同权重选择器的先后胜负依赖它（check-css-layers 守门）。
+ */
+
+/* === 快捷方式卡片 === */
+/* 快捷方式：自由排布板（条目绝对定位，inline left/top/width；无格位条目自动补空格）。
+   单层表面：不设标题行、不设内层图板——图标直接落在卡片纸面上。参考稿的
+   "面板 + 图标"在小组件里由卡片本身充当面板，再套一层只是多余的一层。 */
+.widget-shortcuts {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+/* ---- 快捷方式 · 尺寸自适应 ----
+   图标与格位由 JS 按卡片尺寸绝对定位，这里只收外围：名称字号、空态副说明。
+   180×160 的最小尺寸下，这些外围占用每省 4px 就多出一个可放图标的行高。 */
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .widget-shortcut-name {
+  font-size: var(--fs-11);
+}
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .widget-shortcuts-hint-sub {
+  display: none;
+}
+.widget-shortcuts-board {
+  position: relative;
+  flex: 1;
+  min-height: 84px;
+  /* 入场错峰步长：与 ShortcutsWidget.TILE_STAGGER_MS 同值（JS 只用来推算窗口）。 */
+  --sf-step: 24ms;
+  /* 不画底、不画边：只承担定位与拖入高亮/呼吸环的圆角基准。 */
+  border-radius: var(--rad-18);
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    box-shadow var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+/* OS 文件拖入悬停：主色微底 + 内描边（状态层，只在拖拽期出现）。 */
+.widget-shortcuts-board.os-hover {
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+/* 拖入悬停的"活着"呼吸：伪元素只动 opacity（合成器友好），不叠在条目之上。 */
+html:not([data-fx-off~="hoverGlow"]) .widget-shortcuts-board.os-hover::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 35%, transparent);
+  /* 循环节奏消费呼吸 token（不随速度档，同 focus-timer 的 ft-*-pulse）。 */
+  animation: sf-board-breathe var(--dur-ft-breathe, 2.6s) var(--ease-fx, ease) infinite;
+  pointer-events: none;
+}
+@keyframes sf-board-breathe {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+.widget-shortcuts-board.is-dragging {
+  cursor: grabbing;
+}
+.widget-shortcuts-hint {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px;
+  text-align: center;
+  color: var(--muted);
+  font-size: var(--fs-12);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--rad-14);
+  pointer-events: none;
+  transition:
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+/* 空态 + OS 拖入：虚线框与文案转主色（"这里可以松手"的强提示）。 */
+.widget-shortcuts-board.os-hover .widget-shortcuts-hint {
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  color: var(--accent);
+}
+.widget-shortcuts-hint-sub {
+  font-size: var(--fs-10-5);
+  opacity: 0.75;
+}
+.widget-shortcut {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 2px;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  touch-action: none;
+  /* P3-8：transition 与 :active 按压反馈由 feature-animations.css（导入序在后、
+     同特异性全量覆盖）提供，此处原有过早声明的同款规则是死代码（已删）。
+     拖动态的 transition: none 见下方（拖动块与托盘抬升同处一条规则）。 */
+}
+/* ---- 图板动效三段落位（Launchpad 参考稿）----
+   ① 入场错峰：只挂在 is-entering 窗口内（挂载后 ~0.4s），结束后摘除——拖拽
+      重排会移动 DOM 节点使动画重放，常驻会让每次重排全网格闪一遍。
+      translate / scale 用独立属性而不占 transform：拖动位移占用 transform，
+      动画期间起拖不会被抢占（旧 rb-tile-in 时代的"拖不动"因此不再发生）。
+   ② 新增弹入：挂载后才出现的条目（拖入 / 新建文件夹 / 撤销回滚）弹一次。
+   ③ 补位滑移：删除/新增/撤销改变格位后，邻居在短窗口内滑到新格而非瞬移。 */
+html:not([data-fx-off~="listStagger"]) .widget-shortcuts-board.is-entering .widget-shortcut:not(.is-closing) {
+  animation: sf-tile-in var(--dur-fx, 0.2s) var(--ease-out) backwards;
+  animation-delay: calc(min(var(--sf-i, 0), 8) * var(--sf-step, 24ms));
+}
+@keyframes sf-tile-in {
+  from {
+    opacity: 0;
+    translate: 0 10px;
+    scale: 0.9;
+  }
+}
+html:not([data-fx-off~="elastic"]) .widget-shortcut.is-new {
+  animation: sf-tile-pop var(--dur-fx-slow, 0.3s) var(--ease-spring) backwards;
+}
+@keyframes sf-tile-pop {
+  from {
+    opacity: 0;
+    scale: 0.82;
+  }
+}
+.widget-shortcuts-board.is-relayout .widget-shortcut:not(.is-dragging) {
+  /* layout-anim: ok 一次性补位滑移（约 0.35s 窗口，非逐帧） */
+  transition:
+    left var(--dur-spatial-fast, 0.35s) var(--ease-spatial-fast),
+    top var(--dur-spatial-fast, 0.35s) var(--ease-spatial-fast);
+}
+/* 互斥交换：被换位的对家平滑滑到新格（只在拖动期挂，不影响常规布局变更）。 */
+.widget-shortcuts-board.is-dragging .widget-shortcut:not(.is-dragging) {
+  /* layout-anim: ok 交换落位的一次性 0.25s 位移预演；transform 已被被拖条目占用且基准为原格 */
+  transition:
+    left var(--anim-dur, 0.25s) var(--ease-out),
+    top var(--anim-dur, 0.25s) var(--ease-out);
+}
+
+.widget-shortcut.is-closing {
+  animation: w-card-exit var(--dur-fx, 0.2s) var(--ease-in) forwards;
+  pointer-events: none;
+}
+.widget-shortcut-icon {
+  position: relative;
+  /* 自适应列数：默认 52px 托盘在 4 列（格宽 ~46px）时会比格子还宽、左右互压。
+     托盘宽度跟随格宽收缩，高度用同宽（aspect-ratio）保持正圆角方形；大格仍
+     封顶 52px，原观感不变。 */
+  width: min(52px, 100%);
+  aspect-ratio: 1;
+  height: auto;
+  display: grid;
+  place-items: center;
+  border-radius: var(--rad-14);
+  border: 1px solid transparent;
+  /* 托盘是"交互态才出现"的状态层：常态透明，图标直接浮在卡片上（参考稿里
+     图标没有底板）。着色用 ink 而不是 paper 系——深色档下 paper 系的浅色
+     会在图标后面变成一块刺眼的白方块。 */
+  background: transparent;
+  transition:
+    transform var(--dur-fx-fast, 0.15s) var(--ease-spring),
+    scale var(--dur-fx-fast, 0.15s) var(--ease-spring),
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-radius var(--dur-fx-fast, 0.15s) var(--ease-spring),
+    box-shadow var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.widget-shortcut-icon.recycle {
+  color: var(--muted);
+}
+.widget-shortcut-icon.pc {
+  color: var(--accent);
+}
+.widget-shortcut-icon.folder {
+  color: var(--amber);
+}
+.widget-shortcut-icon.custom {
+  color: var(--muted);
+}
+.widget-shortcut-icon img {
+  width: min(40px, 76%);
+  aspect-ratio: 1;
+  height: auto;
+  object-fit: contain;
+  /* 真实图标本体也浮起来（参考稿的图标是带投影的立体件）。 */
+  filter: drop-shadow(0 1px 1.5px color-mix(in srgb, var(--shadow-tint) 45%, transparent));
+}
+
+/* hover：托盘浮现（ink 8% 半透 + 发丝边 + 软投影），图标本身不动——
+   D9：悬停不位移不缩放。 */
+.widget-shortcut:hover .widget-shortcut-icon {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  border-color: color-mix(in srgb, var(--ink) 10%, transparent);
+  box-shadow: 0 6px 14px -8px color-mix(in srgb, var(--shadow-tint) 55%, transparent);
+}
+/* 按压：几何形变（A4：圆角长大优先于纯缩放）+ 托盘加深一档，标签不跟着抖。 */
+.widget-shortcut:active .widget-shortcut-icon {
+  border-radius: var(--rad-16);
+  background: color-mix(in srgb, var(--ink) 11%, transparent);
+}
+/* 拖动中：提起的条目加主色光环 + 托盘抬升（scale 独立属性，不干扰位移）。
+   跟手：被拖条目的位移由指针直接驱动，transform / left / top 过渡都会让它
+   滞后于指针，因此整条 transition 关掉（托盘自己的 scale 过渡不受影响）。 */
+.widget-shortcut.is-dragging {
+  cursor: grabbing;
+  transition: none;
+}
+.widget-shortcut.is-dragging .widget-shortcut-icon {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: var(--accent);
+  box-shadow:
+    0 10px 22px -10px color-mix(in srgb, var(--shadow-tint) 65%, transparent),
+    0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
+  scale: 1.06;
+}
+/* 占位洞：从"虚线框"改为"被抠走的坑"——实心主色微底 + 内描边，格位变化时
+   滑过去而不是逐个瞬移。 */
+.widget-shortcut-placeholder {
+  position: absolute;
+  border-radius: var(--rad-16);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 32%, transparent);
+  pointer-events: none;
+  /* layout-anim: ok 拖动期占位洞的吸附滑移（一次性、仅在拖动期存在） */
+  transition:
+    left var(--dur-fx-fast, 0.15s) var(--ease-out),
+    top var(--dur-fx-fast, 0.15s) var(--ease-out);
+}
+.widget-shortcut-badge {
+  position: absolute;
+  top: -6px;
+  right: -8px;
+  min-width: 22px;
+  height: 18px;
+  padding: 0 4px;
+  display: grid;
+  place-items: center;
+  background: var(--danger);
+  color: var(--btn-fg);
+  border-radius: var(--rad-9);
+  font-size: var(--fs-10);
+  font-weight: 700;
+}
+/**/
+.widget-shortcut-count {
+  position: absolute;
+  top: -5px;
+  right: -6px;
+  min-width: 17px;
+  height: 15px;
+  padding: 0 4px;
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: var(--btn-fg);
+  border-radius: var(--rad-9);
+  font-size: var(--fs-10);
+  font-weight: 700;
+}
+/* 成员数变化时弹入一次（组件以 key=计数驱动重挂）。 */
+html:not([data-fx-off~="elastic"]) .widget-shortcut-count {
+  animation: rb-num-pop var(--dur-fx, 0.2s) var(--ease-spring);
+}
+/**/
+.widget-shortcut-missing-dot {
+  position: absolute;
+  bottom: 2px;
+  right: 2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--amber);
+  box-shadow: 0 0 0 2px var(--paper-solid);
+}
+.widget-shortcut.is-missing .widget-shortcut-icon img,
+.widget-shortcut.is-missing .widget-shortcut-icon svg {
+  opacity: 0.4;
+}
+.widget-shortcut.is-missing .widget-shortcut-name {
+  color: var(--muted);
+}
+/* OS 拖入 / 弹层拖出悬停文件夹磁贴：主色光环（收进暗示，同拖拽提起样式）。 */
+.widget-shortcut.os-folder-hover .widget-shortcut-icon {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+/* E8：长名截断（此前无处理会把网格撑破）。默认略收一档不透明，悬停回满——
+   是标签"被点亮"而不是悬停淡出（交互件不做 hover 淡出）。 */
+.widget-shortcut-name {
+  font-size: var(--fs-12);
+  color: var(--ink);
+  opacity: 0.82;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: opacity var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.widget-shortcut:hover .widget-shortcut-name {
+  opacity: 1;
+}
+
+/* === 快捷方式文件夹磁贴（类手机桌面）：成员真实图标排 2×2 迷你网格 ===
+   置于 .widget-shortcut-icon img 之后：同特异性下后声明胜出，覆盖 40px 定宽。
+   文件夹是"叠在一起的几张图标"，需要一块浅盘才读得出是一个对象（普通图标
+   不需要，所以只有它常态带底）。 */
+.widget-shortcut-icon.sfolder {
+  overflow: hidden;
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  border-color: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+.widget-shortcut-folder-grid {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  place-items: center;
+  gap: 2px;
+  padding: 6px;
+}
+.widget-shortcut-folder-grid img {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  object-fit: contain;
+}
+.widget-shortcut-folder-cell {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+
+/* === 快捷方式文件夹弹层：Portal 到 body 的玻璃浮层（定位/动画同 FolderPopup） === */
+.sfolder-popup {
+  position: fixed;
+  width: min(320px, 90vw);
+  max-height: min(420px, 76vh);
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-md);
+  background: var(--paper-solid);
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur) + 8px)) saturate(180%);
+  backdrop-filter: blur(calc(var(--glass-blur) + 8px)) saturate(180%);
+  border: 1px solid var(--line);
+  box-shadow:
+    inset 0 0.5px 0 0 color-mix(in srgb, var(--ink) 7%, transparent),
+    inset 0 0 0 0.5px color-mix(in srgb, var(--ink) 3%, transparent);
+  color: var(--ink);
+  z-index: var(--z-config-pop); /* 与 wcfg-popover / folder-popup 同层；右键菜单（--z-ctx）在其上 */
+  /* 开合动画由组件内 WAAPI FLIP 驱动（磁贴矩形↔弹层矩形连续变形，中途反向
+     从当前值续跑）；CSS 不挂 keyframes，避免两套动画叠加。 */
+  outline: none;
+}
+.sfolder-popup.is-closing {
+  pointer-events: none;
+}
+/**/
+.sfolder-popup-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 10px;
+  padding: 0 2px;
+  max-height: 0;
+  opacity: 0;
+  overflow: hidden;
+  color: var(--muted);
+  border-bottom: 1px solid transparent;
+  /* layout-anim: ok 内联搜索条高度显隐（一次性离散形变，scale 会压扁输入框） */
+  transition:
+    max-height var(--dur-fx, 0.2s) var(--ease-out),
+    opacity var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.sfolder-popup.is-searching .sfolder-popup-search {
+  max-height: 30px;
+  opacity: 1;
+  border-bottom-color: var(--line);
+}
+.sfolder-popup-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: none;
+  outline: none;
+  color: var(--ink);
+  font-size: var(--fs-12);
+  padding: 8px 0;
+}
+.sfolder-popup-search-input::placeholder {
+  color: var(--muted);
+}
+/* 搜索按钮激活态。 */
+.sfolder-popup-act.is-on {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+.sfolder-popup-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.sfolder-popup-title {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-12);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sfolder-popup-count {
+  min-width: 20px;
+  height: 16px;
+  padding: 0 5px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--rad-9);
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--muted);
+  font-size: var(--fs-10);
+  font-weight: 700;
+}
+.sfolder-popup-act {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    background var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease),
+    color var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease);
+}
+.sfolder-popup-act:hover {
+  background: var(--surface-soft);
+  color: var(--ink);
+}
+.sfolder-popup-grid {
+  flex: 1;
+  min-height: 120px;
+  overflow-y: auto;
+  padding: 10px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+  gap: 4px;
+  align-content: start;
+}
+.sfolder-popup-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 4px 6px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease);
+}
+/**/
+.sfolder-popup-grid.is-entering:not(.is-dragging) .sfolder-popup-item,
+.sfolder-pages.is-entering:not(.is-dragging) .sfolder-popup-item {
+  animation: sfolder-item-in var(--dur-fx, 0.2s) var(--ease-out) both;
+  animation-delay: calc(var(--sf-i, 0) * 10ms);
+}
+@keyframes sfolder-item-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+  }
+}
+.sfolder-popup-item:hover,
+.sfolder-popup-item:focus-visible {
+  background: var(--surface-soft);
+  outline: none;
+}
+/**/
+.sfolder-popup-item:active .sfolder-popup-icon {
+  transform: scale(0.94);
+}
+/* 拖拽幽灵（Portal 到 body）：fixed 定位，left/top/width/height 由内联样式
+   给出、中心对齐当前指针（同系统拖图标手感）。 */
+.sfolder-popup-item.is-dragging {
+  z-index: 3;
+  cursor: grabbing;
+  pointer-events: none;
+  background: var(--paper-solid);
+  border: 1px solid var(--line);
+  box-shadow: 0 8px 24px color-mix(in srgb, #000 18%, transparent);
+  transition: none;
+}
+.sfolder-popup-icon {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  transition: transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.sfolder-popup-icon img {
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+}
+/* 弹层内的缺失条目：同画布压暗语义。 */
+.sfolder-popup-item.is-missing .sfolder-popup-icon img,
+.sfolder-popup-item.is-missing .sfolder-popup-icon svg {
+  opacity: 0.4;
+}
+.sfolder-popup-name {
+  font-size: var(--fs-11);
+  color: var(--ink);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sfolder-popup-empty {
+  flex: 1;
+  min-height: 96px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 14px;
+  text-align: center;
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
+.sfolder-popup-empty-sub {
+  font-size: var(--fs-10-5);
+  opacity: 0.75;
+}
+/**/
+.sfolder-popup-nomatch {
+  flex: 1;
+  min-height: 96px;
+  display: grid;
+  place-items: center;
+  padding: 14px;
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
+
+/**/
+.sfolder-pages {
+  flex: none;
+  height: 252px;
+  max-height: 40vh;
+  overflow: hidden;
+}
+.sfolder-pages-track {
+  display: flex;
+  height: 100%;
+  transition: transform var(--anim-dur, 0.25s) var(--ease-out);
+}
+.sfolder-page {
+  flex: 0 0 100%;
+  min-width: 0;
+  height: 100%;
+  padding: 8px 10px;
+  display: grid;
+  grid-auto-rows: min-content;
+  align-content: start;
+  gap: 4px;
+  overflow: hidden;
+  visibility: hidden;
+}
+.sfolder-page.is-current,
+.sfolder-page.is-adjacent {
+  visibility: visible;
+}
+.sfolder-dots {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 0 9px;
+}
+.sfolder-dot {
+  width: 6px;
+  height: 6px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ink) 18%, transparent);
+  cursor: pointer;
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.sfolder-dot.is-current {
+  background: var(--accent);
+  transform: scale(1.2);
+}
+
+/**/
+.folder-popup {
+  position: fixed;
+  width: min(440px, 92vw);
+  max-height: min(480px, 78vh);
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-md);
+  background: var(--paper-solid);
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur) + 8px)) saturate(180%);
+  backdrop-filter: blur(calc(var(--glass-blur) + 8px)) saturate(180%);
+  border: 1px solid var(--line);
+  box-shadow:
+    inset 0 0.5px 0 0 color-mix(in srgb, var(--ink) 7%, transparent),
+    inset 0 0 0 0.5px color-mix(in srgb, var(--ink) 3%, transparent);
+  color: var(--ink);
+  z-index: var(
+    --z-config-pop
+  ); /* 与 wcfg-popover 同层；右键菜单（--z-ctx）在其上——弹层与菜单可共存（pin 态外点不关） */
+  animation: folder-pop-in var(--dur-fx, 0.2s) var(--ease-out, ease-out) both;
+  outline: none;
+}
+.folder-popup.is-closing {
+  animation: folder-pop-out var(--dur-fx-fast, 0.15s) var(--ease-in, ease-in) both;
+  pointer-events: none;
+}
+/* 从靠锚点一侧生长（transformOrigin 由 placeFolderPopup 的翻侧结果内联指定）。 */
+@keyframes folder-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes folder-pop-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+.folder-popup-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+}
+/* B4 面包屑：占据原标题位；祖先段可点（就地下钻），当前段加粗高亮；
+   深路径前缀折叠为「…」。只改 background/color（重绘级）。 */
+.folder-popup-crumbs {
+  flex: 1;
+  min-width: 0;
+  margin: 0 6px;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  font-size: var(--fs-12);
+  overflow: hidden;
+  white-space: nowrap;
+}
+.folder-popup-crumb-ellipsis {
+  color: var(--muted);
+  padding: 0 1px;
+}
+.folder-popup-crumb {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-12);
+  padding: 2px 3px;
+  border-radius: var(--rad-5);
+  cursor: pointer;
+  max-width: 92px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.folder-popup-crumb:hover {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink);
+}
+.folder-popup-crumb.is-current {
+  font-weight: 600;
+  color: var(--ink);
+}
+.folder-popup-act {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    background var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease),
+    color var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease);
+}
+.folder-popup-act:hover:not(:disabled) {
+  background: var(--surface-soft);
+  color: var(--ink);
+}
+.folder-popup-act:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.folder-popup-grid {
+  flex: 1;
+  min-height: 120px;
+  overflow-y: auto;
+  padding: 10px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+  gap: 4px;
+  align-content: start;
+}
+.folder-popup-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 4px 6px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease);
+}
+.folder-popup-item:hover,
+.folder-popup-item:focus-visible {
+  background: var(--surface-soft);
+  outline: none;
+}
+.folder-popup-icon {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.folder-popup-icon.is-dir {
+  color: var(--amber);
+}
+.folder-popup-icon img {
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+}
+.folder-popup-name {
+  font-size: var(--fs-11);
+  line-height: 1.3;
+  text-align: center;
+  max-width: 100%;
+  color: var(--ink);
+  opacity: 0.85;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  word-break: break-all;
+}
+.folder-popup-state {
+  grid-column: 1 / -1;
+  padding: 26px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
+.folder-popup-mini {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--fs-11);
+  padding: 3px 10px;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fx) var(--ease-out),
+    color var(--dur-fx) var(--ease-out);
+}
+.folder-popup-mini:hover {
+  background: var(--surface-soft);
+}
+.folder-popup-foot {
+  padding: 5px 10px;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-10-5);
+  color: var(--muted);
+  text-align: center;
+}
+
+.widget-files {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+/* ---- 桌面文件 · 尺寸自适应 ----
+   列表已是 flex:1。紧凑档收紧行高（默认 8px/10px 内边距 + fs-13），
+   让 240×240 的最小尺寸下多看到两行文件名。 */
+:is(.widget-card, .widget-group-body)[data-compact="true"] .widget-files {
+  gap: 7px;
+}
+:is(.widget-card, .widget-group-body)[data-compact="true"] .widget-file-row {
+  padding: 6px 8px;
+  gap: 8px;
+  font-size: var(--fs-12);
+}
+.widget-files-titlebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--muted);
+}
+.widget-files-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--ink);
+}
+.widget-files-title svg {
+  color: var(--amber);
+}
+.widget-files-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.widget-files-list {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.widget-file-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-ctl);
+  font-size: var(--fs-13);
+  color: var(--ink);
+  cursor: pointer;
+  animation: file-row-in var(--dur-fx, 0.2s) var(--ease-out) backwards;
+  transition:
+    background var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease),
+    box-shadow var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease);
+}
+@keyframes file-row-in {
+  from {
+    opacity: 0;
+    transform: translateX(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.widget-file-row:hover {
+  background: var(--surface-soft);
+}
+.widget-file-row.is-dir:hover {
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.widget-file-icon {
+  color: var(--amber);
+  flex-shrink: 0;
+}
+.widget-file-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.widget-file-meta {
+  font-size: var(--fs-11);
+  color: var(--muted);
+  flex-shrink: 0;
+}
+/* ---- B5/B6/B8：预览网格 / 批量选择 / 别名配套样式 ---- */
+/* B6 选择框：行首小方格，选中填主色（纯装饰，行本身可点）。 */
+.fb-check {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  border-radius: var(--rad-4);
+  border: 1.5px solid color-mix(in srgb, var(--ink) 35%, transparent);
+  background: transparent;
+  transition:
+    background var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease),
+    border-color var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease);
+}
+.fb-check.on {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.widget-file-row.is-selected,
+.fb-tile.is-selected {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+/* B5 预览网格：自适应小卡片，预览体固定高、名称最多两行。 */
+.widget-files-grid {
+  flex: 1;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 8px;
+  align-content: start;
+}
+.fb-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border-radius: var(--radius-ctl);
+  cursor: pointer;
+  transition:
+    background var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease),
+    box-shadow var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease);
+}
+.fb-tile:hover {
+  background: var(--surface-soft);
+}
+.fb-tile-preview {
+  height: 64px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: var(--rad-6);
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  color: var(--muted);
+}
+.fb-tile-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.fb-tile-text {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  padding: 4px 5px;
+  font-size: var(--fs-9);
+  line-height: 1.35;
+  color: var(--muted);
+  white-space: pre;
+  overflow: hidden;
+  font-family: var(--font-mono, monospace);
+  text-align: left;
+}
+.fb-tile-name {
+  font-size: var(--fs-11);
+  color: var(--ink);
+  line-height: 1.3;
+  max-height: 2.6em;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  word-break: break-all;
+}
+/* B6 批量操作条：选择模式下常驻卡片底部。 */
+.fb-batch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+/* F-26 传输进度条：复用批量条视觉（同卡片底部条形态，instanceId 过滤）。 */
+.fb-transfer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+/* F-25 目录列举截断提示：列表尾部的轻量说明行。 */
+.widget-files-truncated {
+  padding: 6px 8px;
+  font-size: var(--fs-12);
+  color: var(--muted);
+  text-align: center;
+}
+.fb-batch-count {
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.fb-batch-spacer {
+  flex: 1;
+}
+.fb-batch-btn {
+  border: 1px solid var(--line);
+  border-radius: var(--rad-8);
+  background: var(--surface-soft);
+  color: var(--ink);
+  font-size: var(--fs-12);
+  padding: 4px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease),
+    color var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease);
+}
+.fb-batch-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+.fb-batch-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.fb-batch-btn.danger {
+  color: var(--danger, #ef4444);
+}
+/* B7 批量进度态：当前文件名单行省略；进度条 scaleX（合成器友好）。 */
+.fb-batch-current {
+  font-size: var(--fs-11);
+  color: var(--muted);
+  min-width: 0;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fb-batch-progress {
+  width: 56px;
+  height: 4px;
+  border-radius: var(--rad-2);
+  overflow: hidden;
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+.fb-batch-progress-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left center;
+  transform: scaleX(0);
+}
+.widget-files-up {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--rad-6);
+  background: var(--surface-soft);
+  color: var(--muted);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+/* B6/B5 工具栏开关态：批量选择 / 预览视图激活时高亮主色。 */
+.widget-files-up.is-on {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+.widget-files-up:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--surface-hover);
+}
+.widget-files-up:active:not(:disabled) {
+  transform: scale(0.9);
+}
+.widget-files-up:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.widget-files-home {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition:
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.widget-files-home:hover {
+  color: var(--accent);
+}
+.widget-files-home:active {
+  transform: scale(0.96);
+}
+.widget-files-search-toggle {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--rad-6);
+  background: var(--surface-soft);
+  color: var(--muted);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.widget-files-search-toggle:hover {
+  color: var(--ink);
+  background: var(--surface-hover);
+}
+.widget-files-search-toggle:active {
+  transform: scale(0.9);
+}
+.widget-files-pick {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--rad-6);
+  background: var(--surface-soft);
+  color: var(--muted);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.widget-files-pick:hover {
+  color: var(--accent);
+  background: var(--surface-hover);
+}
+.widget-files-pick:active {
+  transform: scale(0.9);
+}
+.widget-files-search {
+  padding: 2px 0 4px;
+}
+.widget-files-search input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--fs-12);
+  padding: 6px 10px;
+  outline: none;
+}
+.widget-files-search input:focus {
+  border-color: var(--accent);
+}
+.widget-files-search {
+  position: relative;
+}
+.widget-files-clear {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  padding: 2px;
+  transition:
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-fast, 0.15s) var(--ease-out);
+}
+.widget-files-clear:hover {
+  color: var(--ink);
+}
+/* .widget-files-empty 的空态外观统一由 panels.css 的空态组给出（本文件加载
+   更早，此前的 padding/color/font-size 全是死声明，R4 切片时由 CS-5 对账发现）。 */
+.widget-files-empty-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 10px auto 0;
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--fs-12);
+  cursor: pointer;
+  transition:
+    color 0.15s ease,
+    border-color 0.15s ease;
+}
+.widget-files-empty-act:hover {
+  color: var(--ink);
+  border-color: var(--ink);
+}
+
+/* 预览拉取失败的 tile：降级图标 + 半透明（与「还在加载」区分）。 */
+.fb-tile-preview.is-preview-failed {
+  opacity: 0.45;
+}
+
+/* OS 文件拖入高亮 / 传输进行中。 */
+.widget-files.os-drop-over {
+  outline: 2px dashed var(--ink);
+  outline-offset: -4px;
+}
+.widget-files.is-transferring {
+  opacity: 0.65;
+}
+
+.fb-crumbs {
+  display: flex;
+  align-items: center;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+  margin: -4px 0 -2px;
+  padding-bottom: 2px;
+}
+.fb-crumbs::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+.fb-crumb-group {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+.fb-crumb-sep {
+  color: var(--muted);
+  opacity: 0.5;
+  flex: none;
+  margin: 0 1px;
+}
+.fb-crumb {
+  border: 0;
+  background: transparent;
+  padding: 3px 8px;
+  margin: 0;
+  font: inherit;
+  font-size: var(--fs-11-5);
+  color: var(--muted);
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  flex: none;
+  transition:
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.fb-crumb:hover {
+  color: var(--ink);
+  background: var(--surface-hover);
+}
+.fb-crumb:active {
+  transform: scale(0.94);
+}
+
+.fb-crumb-group:last-child .fb-crumb {
+  color: var(--ink);
+  font-weight: 600;
+}
+.fb-crumb-group:last-child .fb-crumb:hover {
+  background: var(--surface-hover);
+  color: var(--accent);
+}
+.fb-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.fb-chip {
+  border: 1px solid var(--line);
+  background: var(--surface-soft);
+  color: var(--muted-3, var(--muted));
+  font: inherit;
+  font-size: var(--fs-11-5);
+  line-height: 1.3;
+  padding: 3px 11px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition:
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    box-shadow var(--dur-fx, 0.2s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.fb-chip:hover {
+  color: var(--ink);
+  background: var(--surface-hover);
+  border-color: var(--line-strong, var(--line));
+}
+.fb-chip:active {
+  transform: scale(0.94);
+}
+
+.fb-chip.active {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.fb-chip.active:hover {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: color-mix(in srgb, var(--accent) 80%, var(--ink));
+}
+
+.hw {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  height: 100%;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+/* ---- 硬件监控 · 尺寸自适应 ----
+   指标网格是固定三列：340 宽（默认）时每格 ~96px 刚好，但 260 宽的最小
+   尺寸下每格只剩 76px，标题与数值会互相挤压。紧凑档降为两列并收紧间距。 */
+:is(.widget-card, .widget-group-body)[data-compact="true"] .hw {
+  gap: 10px;
+}
+:is(.widget-card, .widget-group-body)[data-compact="true"] .hw-grid {
+  gap: 7px;
+}
+:is(.widget-card, .widget-group-body)[data-wsize="sm"] .hw-grid,
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .hw-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .hw-cell {
+  padding: 7px;
+}
+/* 宽卡：四列铺满，避免每格被拉得过宽而内部信息仍集中在一角 */
+:is(.widget-card, .widget-group-body)[data-wsize="lg"] .hw-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.hw::-webkit-scrollbar {
+  display: none;
+}
+.hw-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+.hw-cell {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--paper-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition:
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out),
+    box-shadow var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+  box-shadow: inset 0 0.5px 0 0 color-mix(in srgb, var(--ink) 4%, transparent);
+}
+
+.hw-cell:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-soft);
+  box-shadow:
+    inset 0 0.5px 0 0 color-mix(in srgb, var(--ink) 6%, transparent),
+    0 6px 18px color-mix(in srgb, var(--line) 30%, transparent);
+}
+.hw-cell-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-11);
+  color: var(--muted);
+}
+.hw-cell-head svg {
+  color: var(--accent);
+}
+.hw-cell-head b {
+  margin-left: auto;
+  font-size: var(--fs-13);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.hw-spark {
+  width: 100%;
+  height: 34px;
+}
+.hw-cell-sub {
+  font-size: var(--fs-10);
+  color: var(--muted);
+}
+.hw-meters {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.hw-meter-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--fs-11);
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.hw-meter-num {
+  font-variant-numeric: tabular-nums;
+}
+.hw-meter-track {
+  height: 6px;
+  background: var(--track);
+  border-radius: var(--rad-6);
+  overflow: hidden;
+}
+.hw-meter-fill {
+  height: 100%;
+  width: 100%;
+  border-radius: var(--rad-6);
+  transform: scaleX(0);
+  transform-origin: left center;
+  /* 三.7：数据每秒 tick 步进，统一走 --dur-tick-fill（在途填充，原裸 0.4s
+     每秒「走 0.4 停 0.6」）。 */
+  transition: transform var(--dur-tick-fill, 1.05s) linear;
+}
+.hw-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.hw-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-12);
+  color: var(--ink);
+  padding: 4px 6px;
+  margin: -4px -6px;
+  border-radius: var(--rad-10);
+  border: 1px solid transparent;
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.hw-row:hover {
+  background: var(--surface-hover);
+  border-color: var(--line-soft);
+}
+.hw-row svg {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.hw-row-right {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.hw-chip {
+  font-size: var(--fs-11);
+  color: var(--muted);
+  background: var(--surface-soft);
+  padding: 2px 8px;
+  border-radius: var(--radius-ctl);
+  border: 1px solid transparent;
+  transition:
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.hw-chip:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+}
+
+.hw-static {
+  padding: 8px 10px;
+  border: 1px solid var(--line-soft, var(--line));
+  border-radius: var(--radius-sm);
+  background: var(--paper-soft);
+}
+.hw-static-models {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-bottom: 4px;
+}
+.hw-static-model {
+  font-size: var(--fs-11);
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.hw-static-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: var(--fs-10);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+/* W-151 点击展开明细 */
+.hw-cell.expanded {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+  background: var(--surface-soft);
+}
+.hw-cores-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+/* >=90% core cells are color-only otherwise; add a static danger ring plus a
+   reduce-motion-gated pulse so the state survives without color perception. */
+.hw-core-cell {
+  position: relative;
+}
+.hw-core-cell.hot {
+  box-shadow: 0 0 0 1px var(--danger);
+}
+/* 告警呼吸改伪元素 opacity 交叉淡化（原 box-shadow keyframes 常驻逐帧
+   repaint；opacity 走合成器，heat-cell ::after 同思路）：基础 1px 环在
+   元素本体，::after 在 -1px 偏移处再画 1.5px 环做 0↔1 呼吸，峰值合成
+   ≈旧 2.5px 环最宽档。 */
+@media (prefers-reduced-motion: no-preference) {
+  .hw-core-cell.hot::after {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    border-radius: inherit;
+    box-shadow: 0 0 0 1.5px var(--danger);
+    opacity: 0;
+    animation: hw-core-pulse 1.6s ease-in-out infinite;
+    pointer-events: none;
+  }
+}
+@keyframes hw-core-pulse {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+[data-reduce-motion="1"] .hw-core-cell.hot::after {
+  animation: none;
+}
+.hw-core-cell {
+  width: 9px;
+  height: 9px;
+  border-radius: var(--rad-2);
+  flex: none;
+
+  transition:
+    background-color 0.4s var(--ease-fx, ease),
+    opacity 0.4s var(--ease-fx, ease);
+}
+
+.hw-detail-wrap {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--dur-fx-slow, 0.3s) var(--ease-out); /* layout-anim: ok 硬件明细 0fr→1fr 折叠（动态内容） */
+}
+.hw-detail-wrap.open {
+  grid-template-rows: 1fr;
+}
+.hw-detail-clip {
+  overflow: hidden;
+  min-height: 0;
+}
+.hw-detail-clip > * {
+  margin-top: 6px;
+}
+.hw-detail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: var(--fs-10);
+  color: var(--muted);
+}
+.hw-detail-wide {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

@@ -1,0 +1,1799 @@
+/**
+ * 桌面小组件层根：窗口/画布/卡片骨架、点击穿透、错误宿主、对齐参考线、
+ * 入场与视图切换的状态规则；桌面右键菜单；「添加小组件」图库浮层。
+ *
+ * R4 分层：component 层 / 桌面层窗口专属（设置窗不加载）。本片原属
+ * styles/widget.css 第 1–1711 行，按分节注释切出。
+ *
+ * ⚠ 分片顺序参与层叠：聚合器 styles/widget.css 的 @import 顺序必须保持
+ *   shell.css → clock.css → shortcut.css → tools.css → panels.css → cards.css → timetable.css → chrome.css
+ *   同权重选择器的先后胜负依赖它（check-css-layers 守门）。
+ */
+
+/* === 桌面小组件层 === */
+body.is-tauri {
+  background: transparent;
+}
+.widget-canvas {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  user-select: none;
+
+  transition: opacity var(--dur-spatial-fast, 0.35s) var(--ease-out, ease-out);
+}
+.widget-canvas.game-covered {
+  opacity: 0;
+  pointer-events: none;
+}
+.widget-canvas.game-covered .widget-card {
+  transition: none;
+}
+
+.widget-canvas.focus-immersed .widget-card:not([data-widget-type="pomodoro"]) {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-spatial-fast, 0.35s) var(--ease-out, ease-out);
+}
+.widget-canvas.focus-locked {
+  pointer-events: none;
+}
+.widget-canvas.focus-locked .widget-card[data-widget-type="pomodoro"] {
+  pointer-events: auto;
+}
+
+.widget-canvas::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--accent) 14%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--accent) 14%, transparent) 1px, transparent 1px);
+  background-size: 20px 20px;
+  opacity: 0;
+  /* transition 放基态（原写在 .show-grid::before 上只对淡入生效，关网格瞬变）。 */
+  transition: opacity var(--dur-fx, 0.2s) var(--ease-out, ease-out);
+}
+.widget-canvas.show-grid::before {
+  opacity: 1;
+}
+/* === 右键菜单 === */
+/* CS-9（第八轮审查）：`.widget-menu` 基础块已删——全仓零渲染宿主（实际菜单
+   类名为 .widget-context-menu，WidgetCanvas.tsx；.widget-menu 仅存在于
+   edit-chrome.ts / useClickThrough.ts 的防御性清单里，永不匹配）。连带
+   feature-widget-interaction.css 的覆盖块与 tw-menu-in 孤儿 keyframes 一并
+   清理（wm-menu-in 经 .sysbar-trend 存活，保留）。 */
+@keyframes wm-menu-in {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+/* CS-9（第八轮审查）：.widget-menu button / :hover / .danger / .danger:hover
+   四条同族死规则一并删除（宿主类零渲染，见上方墓碑注释）。 */
+
+/* 卡片根节点基类：只有卡片整体承载这层壳（组体是组壳内部的成员内容区，
+   不能变成 absolute 定位的第二个“卡片壳”——那会直接脱出组的 flex 流）。 */
+.widget-card {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  background: color-mix(
+    in srgb,
+    var(--paper-opaque, var(--paper-solid, var(--paper))) calc(var(--widget-bg-alpha, 1) * 100%),
+    transparent
+  );
+  border: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  border-radius: var(--radius);
+  box-shadow:
+    inset 0 0.5px 0 0 color-mix(in srgb, var(--ink) 7%, transparent),
+    inset 0 0 0 0.5px color-mix(in srgb, var(--ink) 2.5%, transparent),
+    0 1px 2px color-mix(in srgb, var(--widget-rest-shadow, rgba(0, 0, 0, 0.18)) 55%, transparent),
+    0 16px 40px -18px var(--widget-rest-shadow, rgba(0, 0, 0, 0.18));
+  transform-origin: center center;
+  overflow: hidden;
+  -webkit-backdrop-filter: blur(var(--blur, 32px)) saturate(180%);
+  backdrop-filter: blur(var(--blur, 32px)) saturate(180%);
+  transition:
+    border-color var(--dur-fx, 0.2s) var(--ease-fx, ease),
+    background-color var(--dur-fx, 0.2s) var(--ease-fx, ease),
+    box-shadow var(--anim-dur, 0.25s) var(--ease-fx, ease),
+    opacity 0.4s var(--ease-fx, ease),
+    transform var(--dur-fx-slow, 0.3s) var(--ease-out);
+}
+/**/
+.widget-card.file-drop-target {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  box-shadow:
+    inset 0 0.5px 0 0 color-mix(in srgb, var(--ink) 7%, transparent),
+    inset 0 0 0 0.5px color-mix(in srgb, var(--ink) 2.5%, transparent),
+    inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 45%, transparent),
+    0 1px 2px color-mix(in srgb, var(--widget-rest-shadow, rgba(0, 0, 0, 0.18)) 55%, transparent),
+    0 16px 40px -18px var(--widget-rest-shadow, rgba(0, 0, 0, 0.18));
+}
+/**/
+:root.idle-dim .widget-card {
+  opacity: 0.58;
+}
+
+:root.drag-commit .widget-card {
+  transition: none !important;
+}
+
+.widget-canvas-viewport {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+
+.widget-card[data-click-through="true"]:not(.editing) {
+  pointer-events: none;
+  cursor: default;
+}
+.widget-card[data-click-through="true"]:not(.editing) * {
+  cursor: default;
+}
+
+/* :where() 压掉 :is(.widget-card, .widget-group-body) 的特异度贡献：本条恒匹配每张卡（theme-engine
+   恒写 data-widget-entrance），若带类特异度，播完的入场 animation 会一直占位，
+   压过 widget-anim.css 里同特异度的 .is-exiting / .fly-in / .pulse-in /
+   .ct-flash 状态动画——删除退场、定位脉冲、撤销飞入全都不触发。
+   :where() 后本条只赢「无状态类的初次挂载」，widget-anim.css 后加载，
+   同特异度下所有状态动画稳定胜出。
+   编组容器同款入场（启动时组与卡片一起错落淡入，不再瞬现）。 */
+:root[data-widget-entrance="fade"] :where(.widget-card, .widget-group) {
+  animation: tw-widget-fade var(--anim-dur, 0.25s) var(--ease-entrance, var(--ease-out)) backwards;
+}
+:root[data-widget-entrance="scale"] :where(.widget-card, .widget-group) {
+  animation: tw-widget-scale var(--anim-dur, 0.25s) var(--ease-entrance, var(--ease-out)) backwards;
+}
+/* View switching transition driven by the "视图切换" setting. */
+
+/* B3 同源：视图切换曲线改走 --ease-entrance（自定义曲线启用时指向它）——
+   动画页预览卡的 run-slide/run-fade 同用该别名，预览手感与桌面实际切换
+   一致，所见即所得（此前预览用 entrance、实际用 ease-out，开自定义曲线后
+   两边手感不一致）。 */
+:root[data-view-transition="slide"] .widget-canvas-viewport.view-anim {
+  animation: tw-view-slide var(--anim-dur, 0.25s) var(--ease-entrance, var(--ease-out)) both;
+}
+:root[data-view-transition="fade"] .widget-canvas-viewport.view-anim {
+  animation: tw-view-fade var(--anim-dur, 0.25s) var(--ease-entrance, var(--ease-out)) both;
+}
+
+.widget-align-guide {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  background: var(--accent);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 60%, transparent);
+  opacity: 0.85;
+  /* 出现淡入（吸附瞬间插入 DOM，纯 opacity 200ms 档）；消失为瞬时移除——
+     参考线随拖拽逐帧改坐标，退场延迟反而会留下过期线的残影。 */
+  animation: w-guide-in var(--dur-fx, 0.2s) var(--ease-out) backwards;
+}
+@keyframes w-guide-in {
+  from {
+    opacity: 0;
+  }
+}
+.widget-align-guide.guide-x {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+}
+.widget-align-guide.guide-y {
+  left: 0;
+  right: 0;
+  height: 1px;
+}
+
+.widget-card:hover:not(.editing):not(.dragging),
+.widget-card.hovered:not(.editing):not(.dragging) {
+  transform: translateY(-2px) scale(1.015); /* 悬停描边带一点主色倾向，比纯灰边更有「被点亮」的反馈 */
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--line-strong));
+  box-shadow:
+    inset 0 0.5px 0 0 color-mix(in srgb, var(--ink) 8%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--accent) 22%, var(--line-strong)),
+    0 4px 14px -4px var(--widget-hover-shadow, rgba(0, 0, 0, 0.1)),
+    0 22px 48px -18px var(--widget-rest-shadow, rgba(0, 0, 0, 0.22));
+}
+/* 双击置顶（pinned）反馈：比 hover 亮一档的主色描边环 + 左上角图钉点，
+   表达「这张卡被提到最前」。仅 border/box-shadow/伪元素（重绘级），
+   过渡复用上方基础声明；hover 抬升 transform 与置顶态并存，不改几何。
+   此前 pinned 类已挂（WidgetCard onDoubleClick）但全库无样式，状态切换零反馈。 */
+.widget-card.pinned:not(.editing):not(.dragging) {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line-strong));
+  box-shadow:
+    inset 0 0.5px 0 0 color-mix(in srgb, var(--ink) 8%, transparent),
+    0 0 0 1.5px color-mix(in srgb, var(--accent) 45%, var(--line-strong)),
+    0 4px 14px -4px var(--widget-hover-shadow, rgba(0, 0, 0, 0.1)),
+    0 22px 48px -18px var(--widget-rest-shadow, rgba(0, 0, 0, 0.22));
+}
+.widget-card.pinned:not(.editing)::before {
+  content: "";
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+  pointer-events: none;
+  animation: w-pop-in var(--dur-fx-fast, 0.15s) var(--ease-spring) backwards;
+}
+
+/* 编辑模式：清晰的强调色描边提示可操作 */
+.widget-card.editing {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+}
+
+.widget-card.editing.selected {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 1.5px color-mix(in srgb, var(--accent) 85%, transparent),
+    0 6px 24px -6px color-mix(in srgb, var(--accent) 30%, transparent),
+    0 18px 48px -20px var(--widget-rest-shadow, rgba(0, 0, 0, 0.22));
+}
+/* 五.10 编辑模式「生命感」描边呼吸：accent 内描边缓慢明暗脉动，衬托
+   「此层可编辑」。原计划的 rotate 摇摆被否——transform 动画会覆盖
+   卡片 transform，直接打断拖拽的 --drag-dx/--drag-dy 组合位移，且旋转产生
+   containing block 会改变卡内绝对定位锚点；描边脉动只动 paint 属性，零
+   布局/合成副作用。ambientMotion 分类闸 + reduce-motion 全局门。 */
+html:not([data-fx-off~="ambientMotion"]) .widget-card.editing {
+  outline: 1.5px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  outline-offset: -1px;
+  animation: widget-edit-breathe 2.2s ease-in-out infinite;
+}
+@keyframes widget-edit-breathe {
+  0%,
+  100% {
+    outline-color: color-mix(in srgb, var(--accent) 20%, transparent);
+  }
+  50% {
+    outline-color: color-mix(in srgb, var(--accent) 58%, transparent);
+  }
+}
+html[data-fx-off~="ambientMotion"] .widget-card.editing {
+  outline: 1.5px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  outline-offset: -1px;
+}
+/* 四.2：选中底色改常驻 ::after + opacity 过渡——原「.selected 才创建伪元素」
+   让 background 瞬现且无处挂过渡；现在伪元素编辑期常驻（opacity 0），选中只
+   翻 opacity。 */
+.widget-card.editing::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fx, 0.2s) var(--ease-fx, ease);
+}
+.widget-card.editing.selected::after {
+  opacity: 1;
+}
+/* G13 键盘选中：聚焦壳层即选中（.selected 描边已表达），压掉 UA 默认
+   focus 轮廓避免双环。 */
+.widget-card.editing:focus-visible {
+  outline: none;
+}
+.widget-card-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  /* 内边距两轴分别取值：由 widget-size.ts 按当帧几何求档写入（--wpad-x/--wpad-y）。
+     窄卡收紧左右、扁卡收紧上下——此前恒为 --spacing 16px，180×160 的快捷方式
+     卡两侧只剩 148px 内容区，而 320×90 的「正在播放」上下就吃掉三分之一高度。
+     变量未注入时回退 --spacing，保证独立渲染（沉浸页复用等）观感不变。 */
+  padding: var(--wpad-y, var(--spacing, 16px)) var(--wpad-x, var(--spacing, 16px));
+}
+
+/* === 尺寸档通用适配（data-wsize: xs/sm/md/lg，data-waxis: wide/square/tall）===
+   这一层只收敛「卡片内共享组件」的节奏（面板头、列表最大高度、按钮内边距），
+   组件专属的排版在各自样式分片里按同一组属性名继续适配。用属性选择器而非
+   容器查询：尺寸档由 JS 一次求值，缩放预览时与几何同帧更新，不会出现
+   「留白已经变了、容器查询还没重新求值」的一帧错位。 */
+:is(.widget-card, .widget-group-body)[data-compact="true"] .panel-header {
+  margin-bottom: 10px;
+}
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .panel-header {
+  margin-bottom: 6px;
+}
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .panel-header h2 {
+  font-size: var(--fs-15);
+}
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .panel-header p {
+  display: none;
+}
+/* 横条卡片（宽高比 ≥1.6）：面板头与内容并排，纵向不堆叠——横条里再堆一层
+   标题会直接挤掉主体内容。 */
+:is(.widget-card, .widget-group-body)[data-waxis="wide"] .panel-header {
+  margin-bottom: 6px;
+}
+:is(.widget-card, .widget-group-body)[data-waxis="wide"] .panel-header h2 {
+  font-size: var(--fs-13);
+}
+
+/* 列表行密度：.task-row / .deadline-row 的列宽是固定 px（勾选 26 + 尾部 30×2），
+   在内容区仅 200px 的窄卡里光固定列就占去 86px 加两道路间距，标题只剩一半。
+   紧凑档收一档内边距，极小档再收列宽——优先保标题可读。 */
+:is(.widget-card, .widget-group-body)[data-compact="true"] .task-row {
+  padding: 8px 3px;
+}
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .task-row {
+  grid-template-columns: 22px 1fr 24px 24px;
+  gap: 6px;
+  padding: 7px 2px;
+  font-size: var(--fs-12-5);
+}
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .deadline-row {
+  grid-template-columns: 30px 1fr 22px 22px;
+  gap: 6px;
+  padding: 5px 2px;
+}
+/* 极小档的「今日习惯」段落：与任务列表共用行样式，标题前缀标签同样收一档 */
+:is(.widget-card, .widget-group-body)[data-wsize="xs"] .task-group-label {
+  margin: 2px 0;
+  font-size: var(--fs-9-5);
+}
+
+.widget-error-host {
+  width: 100%;
+  height: 100%;
+}
+.widget-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 100%;
+  padding: 10px 12px;
+  color: var(--danger);
+  font-size: var(--fs-12-5);
+  /* 错误态入场（内容→错误此前瞬跳；keyframes 在 widget-anim.css）。 */
+  animation: w-fade-slide-in var(--dur-fx, 0.2s) var(--ease-out) backwards;
+}
+.widget-error-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.widget-error-retry {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid color-mix(in srgb, currentColor 40%, transparent);
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.widget-error-retry:hover {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.widget-error-retry:active {
+  transform: scale(0.94);
+}
+/* U-5：壳层（灵动岛 / 岛配置面板）崩溃恢复条——WidgetErrorBoundary 函数式
+   fallback 渲染（此前 fallback=null 永久空白无入口）。默认按编辑弹层的
+   绝对定位摆放（left/bottom 由 WidgetCanvas 内联注入），岛壳场景内联覆写
+   为 fixed 贴屏底；复用 .widget-error-text / .widget-error-retry 子元素。
+   不用 backdrop-filter：透明窗口里 backdrop-filter + transform 组合会触发
+   合成层重建（见 .widget-gallery-card 注释），纯实底更稳。 */
+.widget-shell-error {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  color: var(--danger);
+  font-size: var(--fs-12-5);
+  background: var(--paper-solid);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ctl);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  z-index: var(--z-float-menu);
+  animation: w-fade-slide-in var(--dur-fx, 0.2s) var(--ease-out) backwards;
+}
+
+.widget-card-body {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.widget-card-body::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+/* J-2 溢出可发现性：卡体内容高出视口（滚动条按设计语言隐藏）时，底缘画
+   一道与卡面同配方的渐隐——「下方还有内容，可滚动」有视觉信号，不再
+   像被卡片裁断。类名由 WidgetCard 的滚动监听切换；渐变端色与 :is(.widget-card, .widget-group-body) 背景同一 color-mix 配方，半透明卡面也贴合。 */
+.widget-card-body.has-more-below::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  bottom: 2px;
+  height: 26px;
+  border-radius: 0 0 var(--radius) var(--radius);
+  background: linear-gradient(
+    to top,
+    color-mix(
+      in srgb,
+      var(--paper-opaque, var(--paper-solid, var(--paper))) calc(var(--widget-bg-alpha, 1) * 100%),
+      transparent
+    ),
+    transparent
+  );
+  pointer-events: none;
+}
+:is(.widget-card, .widget-group-body) * {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+:is(.widget-card, .widget-group-body) *::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.widget-gallery-panel,
+.widget-gallery-panel *,
+.widget-picker-panel,
+.widget-picker-panel * {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.widget-gallery-panel::-webkit-scrollbar,
+.widget-gallery-panel *::-webkit-scrollbar,
+.widget-picker-panel::-webkit-scrollbar,
+.widget-picker-panel *::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.widget-quickactions {
+  position: absolute;
+  top: -30px;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius-sm);
+  background: var(--paper-solid);
+  /* 双层 blur 治理：操作条常驻悬浮于卡片玻璃(blur 32px)之上，模糊对象已是
+     糊化输出、收益递减（浅色主题下 paper-solid 不透明，blur 完全不可见）；
+     暗色玻璃质感由底下的卡片玻璃保持，这里不再叠一层采样。 */
+  border: 1px solid var(--line);
+  box-shadow:
+    inset 0 0.5px 0 0 color-mix(in srgb, var(--ink) 7%, transparent),
+    inset 0 0 0 0.5px color-mix(in srgb, var(--ink) 3%, transparent);
+  z-index: 6;
+  animation: qa-in var(--dur-fx, 0.2s) var(--ease-out) both;
+  transform-origin: top right;
+  transition:
+    background var(--dur-fx, 0.2s) var(--ease-fx, ease),
+    border-color var(--dur-fx, 0.2s) var(--ease-fx, ease);
+}
+@keyframes qa-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.widget-quick-name {
+  padding: 0 6px 0 4px;
+  font-size: var(--fs-11);
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.widget-quick-divider {
+  width: 1px;
+  height: 14px;
+  background: var(--line);
+  flex: none;
+  margin: 0 2px;
+}
+.quick-btn {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--rad-7);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.quick-btn:hover {
+  background: var(--surface-soft);
+  color: var(--ink);
+}
+.quick-btn:active {
+  transform: scale(0.9);
+}
+.quick-btn.danger:hover {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+:is(.widget-card, .widget-group-body) .panel {
+  min-height: 0;
+  grid-row: auto;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+:is(.widget-card, .widget-group-body) .panel-header {
+  margin-bottom: 14px;
+}
+:is(.widget-card, .widget-group-body) .panel-header h2 {
+  font-size: var(--fs-18);
+}
+:is(.widget-card, .widget-group-body) .pomodoro-panel {
+  min-height: 0;
+}
+/* CS-1（第七轮审查）：.focus-timer / -time / -kicker / -target / -progress /
+   .pomodoro-stats 六条基础块已删——PomodoroPanel 唯一宿主是 widget 窗，
+   feature-pomodoro.css（widget 窗后到 chunk）对同选择器无条件压制（fp:1614
+   宽度 / :632 外距 / :1648 字号简写 / :635/:639 角标 / :1635 描边 / :686-691
+   统计格），本组为级联死声明（ZC-5③ 的 widget.css 半边）。注意：ZV-1 曾把
+   令牌化修复落在本组的 :584（--fs-32）上——修复落在永不生效的声明上。 */
+:is(.widget-card, .widget-group-body) .pomodoro-stat {
+  padding: 8px 4px;
+}
+:is(.widget-card, .widget-group-body) .pomodoro-stat strong {
+  font-size: var(--fs-16);
+}
+:is(.widget-card, .widget-group-body) .timer-actions {
+  gap: 8px;
+  margin-top: 12px;
+}
+:is(.widget-card, .widget-group-body) .primary-button {
+  min-width: 0;
+  flex: 1;
+  padding: 11px 12px;
+}
+:is(.widget-card, .widget-group-body) .interrupt-popover {
+  left: 50%;
+  top: 50%;
+  bottom: auto;
+  transform: translate(-50%, -50%);
+}
+/* 待办 / 截止日期：列表填满卡片剩余高度。
+   旧值把 .task-list 写死 max-height:180px：默认卡（360 高）下还算合身，但把卡
+   拉高到 600 后，列表仍只占 180px，下方半屏空白；缩到 220 高时 180px 又会
+   把输入框 / 筛选条 / 列表全塞进滚动。改成「头部与工具区固定、列表吃掉剩余
+   高度」后，任何几何下都刚好铺满，且只会出现一层滚动。 */
+:is(.widget-card, .widget-group-body) .tasks-panel,
+:is(.widget-card, .widget-group-body) .deadline-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+:is(.widget-card, .widget-group-body) .tasks-panel > .task-list,
+:is(.widget-card, .widget-group-body) .deadline-panel > .deadline-groups {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+}
+:is(.widget-card, .widget-group-body) .deadline-panel,
+:is(.widget-card, .widget-group-body) .analytics-panel {
+  min-height: 0;
+}
+
+:is(.widget-card, .widget-group-body) .tasks-panel .panel-header,
+:is(.widget-card, .widget-group-body) .deadline-panel .panel-header {
+  margin-bottom: 8px;
+}
+:is(.widget-card, .widget-group-body) .quick-add {
+  margin-bottom: 8px;
+}
+:is(.widget-card, .widget-group-body) .progress-track {
+  margin-bottom: 8px;
+}
+:is(.widget-card, .widget-group-body) .task-filter {
+  margin-bottom: 8px;
+}
+:is(.widget-card, .widget-group-body) .task-filter button {
+  padding: 4px 10px;
+  font-size: var(--fs-11);
+}
+:is(.widget-card, .widget-group-body) .deadline-form {
+  margin-bottom: 8px;
+  gap: 6px;
+}
+:is(.widget-card, .widget-group-body) .deadline-form input {
+  padding: 7px 12px;
+  font-size: var(--fs-10-5);
+}
+:is(.widget-card, .widget-group-body) .deadline-form > button {
+  padding: 0 10px;
+  font-size: var(--fs-10-5);
+}
+:is(.widget-card, .widget-group-body) .deadline-group-label {
+  margin: 4px 0 2px;
+  /* font-size 已删（R2-4）：feature-widget-interaction.css 的 fs-9 生效。 */
+}
+/* FL-04（CS-5 家族）：`.deadline-row` 的行度量**归属 feature-widget-interaction.css**
+   （window 层，在本 component 层之后加载；同特异度选择器后者胜）。此处曾写
+   `padding: 6px 3px / gap: 8px / grid-template-columns: 36px 1fr 26px 26px`，
+   与那边的 `8px 4px / 10px / 40px minmax(0, 1fr) 26px 26px` 同键异值——三条都被
+   整条压制，改这里的值在桌面层毫无视觉效果（正是 FL-04 说的「修复落在被压制侧」），
+   已删除。极小档的 `[data-wsize="xs"] .deadline-row`（上方，特异度更高）仍在本文件，
+   它才是能生效的那条。
+   注：本文件与 window 层其余重复属性（`.deadline-copy` 字号等）仍在死声明基线里，
+   按批继续清理；`npm run lint:tokens:dead-decls` 可随时看当前清单。 */
+:is(.widget-card, .widget-group-body) .deadline-copy strong {
+  /* font-size 已删（R2-4）：feature-widget-interaction.css 的 fs-13 生效。 */
+}
+:is(.widget-card, .widget-group-body) .deadline-copy span {
+  /* font-size 已删（R2-4）：feature-widget-interaction.css 的 fs-11 生效。 */
+  margin-top: 2px;
+}
+
+:is(.widget-card, .widget-group-body) .deadline-copy .deadline-exact {
+  display: flex;
+}
+:is(.widget-card, .widget-group-body) .deadline-copy .deadline-relative {
+  display: none;
+}
+:is(.widget-card, .widget-group-body) .date-tile {
+  transform: scale(0.9);
+  transform-origin: left center;
+}
+:is(.widget-card, .widget-group-body) .task-row {
+  /* padding 已删（R2-4）：feature-widget-interaction.css 的 9px 6px 9px 4px 生效。 */
+  font-size: var(--fs-12);
+  gap: 6px;
+  grid-template-columns: 24px 1fr 28px 28px;
+}
+
+.widget-edit-toolbar {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  border-radius: var(--rad-14);
+  background: var(--paper-solid);
+  border: 1px solid var(--line);
+  box-shadow:
+    inset 0 0.5px 0 0 color-mix(in srgb, var(--ink) 7%, transparent),
+    inset 0 0 0 0.5px color-mix(in srgb, var(--ink) 3%, transparent),
+    0 2px 8px var(--widget-hover-shadow, rgba(0, 0, 0, 0.12));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(180%);
+  backdrop-filter: blur(var(--glass-blur)) saturate(180%);
+  /* U-19：画布带令牌（定义见 global.css 阶梯），不再裸写 200。 */
+  z-index: var(--z-canvas-band-edit-toolbar);
+  animation: toolbar-fade-in var(--anim-dur, 0.25s) var(--ease-out) both;
+  transition:
+    background var(--dur-fx, 0.2s) var(--ease-fx, ease),
+    border-color var(--dur-fx, 0.2s) var(--ease-fx, ease);
+}
+@keyframes toolbar-fade-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+.widget-edit-toolbar-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  border-radius: var(--rad-9);
+  padding: 0 14px;
+  font-size: var(--fs-12);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.widget-edit-toolbar-btn:hover {
+  background: var(--surface-soft);
+  color: var(--ink);
+}
+.widget-edit-toolbar-btn.active {
+  background: var(--surface-active);
+  color: var(--accent);
+}
+.widget-edit-toolbar-btn.danger {
+  color: var(--danger);
+}
+.widget-edit-toolbar-btn.danger:hover {
+  background: var(--danger-soft);
+}
+
+.bar-grip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 28px;
+  flex: none;
+  color: var(--muted, rgba(255, 255, 255, 0.55));
+  border-radius: var(--radius-ctl);
+  cursor: grab;
+  touch-action: none;
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.bar-grip:hover {
+  background: var(--surface-soft, rgba(255, 255, 255, 0.1));
+  color: var(--ink);
+}
+.bar-grip:active {
+  cursor: grabbing;
+}
+
+.widget-edit-toolbar.dragging {
+  outline: 1.5px dashed var(--accent);
+  outline-offset: 3px;
+  user-select: none;
+}
+
+.widget-edit-toolbar.is-custom {
+  animation: toolbar-fade-in-solo var(--anim-dur, 0.25s) var(--ease-out) both;
+}
+@keyframes toolbar-fade-in-solo {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.widget-marquee {
+  position: fixed;
+  /* U-19：画布带令牌（定义见 global.css 阶梯），不再裸写 150。 */
+  z-index: var(--z-canvas-band-marquee);
+  border: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  pointer-events: none;
+  border-radius: var(--rad-3);
+}
+
+.widget-batch-toolbar {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: var(--rad-13);
+  background: var(--paper-solid);
+  border: 1px solid var(--line);
+  box-shadow:
+    inset 0 0.5px 0 0 color-mix(in srgb, var(--ink) 7%, transparent),
+    0 2px 8px var(--widget-hover-shadow, rgba(0, 0, 0, 0.12));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(180%);
+  backdrop-filter: blur(var(--glass-blur)) saturate(180%);
+  /* U-19：画布带令牌（定义见 global.css 阶梯），不再裸写 210。 */
+  z-index: var(--z-canvas-band-batch-toolbar);
+  animation: toolbar-fade-in var(--anim-dur, 0.25s) var(--ease-out) both;
+}
+/* 退场（useDelayedUnmount 关闭窗口内播放）：入场反向，保留 -50% 水平定位。 */
+.widget-batch-toolbar.is-closing {
+  animation: batch-toolbar-out var(--dur-fx-fast, 0.15s) var(--ease-in, ease-in) both;
+}
+@keyframes batch-toolbar-out {
+  to {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+}
+.widget-batch-count {
+  min-width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  padding: 0 6px;
+  margin-right: 4px;
+  border-radius: var(--rad-7);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--accent-ink);
+  font-size: var(--fs-11-5);
+  font-weight: 700;
+}
+.widget-batch-btn {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  border-radius: var(--rad-7);
+  cursor: pointer;
+  transition:
+    background var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease),
+    color var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease);
+}
+.widget-batch-btn:hover {
+  background: var(--surface-soft);
+  color: var(--ink);
+}
+.widget-batch-btn.danger {
+  color: var(--danger);
+}
+.widget-batch-btn.danger:hover {
+  background: var(--danger-soft);
+}
+.widget-batch-divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 3px;
+  background: var(--line);
+}
+
+.recycle-empty {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--muted-2);
+  font-size: var(--fs-12-5);
+}
+.recycle-empty svg {
+  opacity: 0.5;
+}
+.recycle {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+}
+/* ---- 回收站 · 尺寸自适应 ----
+   列表已是 flex:1。紧凑档收紧行高，让最小尺寸（240×200）下也能看见两条
+   可恢复项而不是一行。 */
+:is(.widget-card, .widget-group-body)[data-compact="true"] .recycle {
+  gap: 6px;
+}
+:is(.widget-card, .widget-group-body)[data-compact="true"] .recycle-row {
+  padding: 5px 7px;
+}
+.recycle-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.recycle-title {
+  font-size: var(--fs-13);
+  font-weight: 700;
+  color: var(--ink);
+}
+.recycle-count {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--rad-10);
+  font-size: var(--fs-11);
+  font-weight: 700;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.recycle-empty-btn {
+  margin-left: auto;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-7);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-11-5);
+  cursor: pointer;
+  transition:
+    color var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease),
+    border-color var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease),
+    background var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease);
+}
+.recycle-empty-btn:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+.recycle-empty-btn.danger {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+}
+.recycle-empty-btn.danger:hover {
+  background: var(--danger-soft);
+}
+.recycle-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.recycle-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ctl);
+}
+.recycle-row-icon {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.recycle-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.recycle-row-name {
+  font-size: var(--fs-12-5);
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recycle-row-time {
+  font-size: var(--fs-10-5);
+  color: var(--muted-2);
+  font-variant-numeric: tabular-nums;
+}
+.recycle-row-btn {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--rad-7);
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  transition:
+    color var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease),
+    border-color var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease),
+    background var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease);
+}
+.recycle-row-btn:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.recycle-row-btn.danger:hover {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+.recycle-row-btn.confirming {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+  color: var(--danger);
+}
+
+.recycle-sys-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-7);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-11);
+  cursor: pointer;
+  transition:
+    color var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease),
+    border-color var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease),
+    background var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease);
+}
+.recycle-sys-btn:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+  background: var(--surface-soft);
+}
+.recycle-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.recycle-filter {
+  transition: border-color var(--dur-fx) var(--ease-fx);
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ctl);
+  background: var(--surface-soft);
+  color: var(--muted);
+}
+.recycle-filter:focus-within {
+  border-color: var(--accent);
+}
+.recycle-filter input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--fs-11-5);
+}
+.recycle-filter input::placeholder {
+  color: var(--muted-2);
+}
+.recycle-batch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
+  white-space: nowrap;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  border-radius: var(--radius-ctl);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent-ink);
+  font-size: var(--fs-11);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    filter var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.recycle-batch-btn:hover {
+  filter: brightness(1.08);
+}
+.recycle-batch-btn:active {
+  transform: scale(0.97);
+}
+.recycle-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.recycle-chip {
+  height: 22px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-11);
+  cursor: pointer;
+  transition:
+    color var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease),
+    border-color var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease),
+    background var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease);
+}
+.recycle-chip:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+.recycle-chip.active {
+  color: var(--accent-ink);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.recycle-check {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1.5px solid var(--check-border, var(--line-strong));
+  border-radius: var(--rad-5);
+  background: transparent;
+  color: var(--btn-fg);
+  cursor: pointer;
+  transition:
+    background var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease),
+    border-color var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease);
+}
+.recycle-check:hover {
+  border-color: var(--accent);
+}
+.recycle-check.on {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.recycle-row-empty {
+  padding: 16px 8px;
+  text-align: center;
+  font-size: var(--fs-11-5);
+  color: var(--muted-2);
+  animation: empty-in var(--anim-dur, 0.25s) var(--ease-out) backwards;
+}
+.recycle-notes {
+  flex-shrink: 0;
+  max-height: 34%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--line);
+}
+.recycle-notes-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-11);
+  font-weight: 700;
+  color: var(--muted);
+}
+.recycle-notes-head svg {
+  color: var(--accent);
+}
+.note-snippet {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.widget-template-panel {
+  position: absolute;
+  bottom: 68px;
+  left: 50%;
+  /* 水平定位经 --panel-tx 参数化：锚点跟随工具栏自定义位置时（WidgetCanvas
+     内联覆写 left/bottom/top），pop 动画关键帧引用同一变量，入场/退场的
+     位移方向才不会把面板甩回屏幕中央。 */
+  --panel-tx: -50%;
+  transform: translateX(var(--panel-tx, -50%));
+  width: min(360px, calc(100vw - 48px));
+  /* F10-04：高度基准必须是**布局视口**。vh/vw 不随 html{zoom}（--ui-zoom）
+     折算——zoom 160% 时 100vh 渲染成 1.6 倍窗高，面板 max-height 超出可见区，
+     顶到窗口上缘的首行/标题够不着（overflow-y 只让内容在超高的盒子里滚）。
+     面板是 .widget-canvas（position:fixed;inset:0）的子元素，百分比直接就是
+     一窗高，zoom 1 与 100vh 完全等价。 */
+  max-height: calc(100% - 140px);
+  overflow-y: auto;
+  background: var(--popover-bg, var(--paper-solid));
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  box-shadow: 0 14px 44px rgba(0, 0, 0, 0.4);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  /* 与 .dock-cfg 同层：此前无 z-index，多选批量工具栏（210）等浮层直接盖住
+     面板内容。 */
+  z-index: var(--z-float-menu);
+  animation: widget-template-pop var(--dur-fx-fast, 0.15s) var(--ease-out, ease-out) both;
+}
+@keyframes widget-template-pop {
+  from {
+    opacity: 0;
+    transform: translateX(var(--panel-tx, -50%)) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(var(--panel-tx, -50%)) translateY(0);
+  }
+}
+/* 退场（useDelayedUnmount 关闭窗口内播放）：入场反向，保留 -50% 水平定位。 */
+.widget-template-panel.is-closing {
+  animation: widget-template-out var(--dur-fx-fast, 0.15s) var(--ease-in, ease-in) both;
+}
+@keyframes widget-template-out {
+  to {
+    opacity: 0;
+    transform: translateX(var(--panel-tx, -50%)) translateY(6px);
+  }
+}
+html[data-reduce-motion="1"] .widget-template-panel {
+  animation: none;
+}
+.widget-template-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.widget-template-title {
+  font-size: var(--fs-13);
+  font-weight: 700;
+  color: var(--ink);
+}
+.widget-template-desc {
+  font-size: var(--fs-11);
+  color: var(--muted-2);
+}
+.widget-template-save {
+  display: flex;
+  gap: 8px;
+}
+.widget-template-save input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ctl);
+  color: var(--ink);
+  font-size: var(--fs-12-5);
+  padding: 6px 9px;
+  outline: none;
+}
+.widget-template-save input:focus {
+  border-color: var(--accent);
+}
+.widget-template-save-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--accent);
+  color: var(--paper-solid);
+  border: none;
+  border-radius: var(--radius-ctl);
+  padding: 6px 11px;
+  font-size: var(--fs-12-5);
+  font-weight: 600;
+  cursor: pointer;
+}
+.widget-template-error {
+  font-size: var(--fs-11);
+  color: var(--danger);
+}
+/* 空态提示（与历史面板的空态同语义，弱化色不打扰）。 */
+.widget-template-empty {
+  font-size: var(--fs-11);
+  color: var(--muted-2);
+  padding: 2px 2px 0;
+}
+.widget-template-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.widget-template-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ctl);
+  /* 行级错落入场（--sti 由面板写入，cap 3）；与设置窗列表 rb-row-in 同语言。 */
+  animation: rb-row-in var(--dur-fx, 0.2s) var(--ease-out, ease-out) backwards;
+  animation-delay: calc(var(--sti, 0) * 40ms);
+}
+/* 模板行删除退场（面板延迟提交 store）。 */
+.widget-template-row.is-closing {
+  animation: widget-template-row-out var(--dur-fx-fast, 0.15s) var(--ease-in, ease-in) forwards;
+}
+@keyframes widget-template-row-out {
+  to {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+}
+.widget-template-row-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-12-5);
+  color: var(--ink);
+}
+.widget-template-row-count {
+  flex-shrink: 0;
+  font-size: var(--fs-10-5);
+  color: var(--muted-2);
+}
+.widget-template-row-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--rad-7);
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  transition:
+    color var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease),
+    border-color var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease),
+    background var(--dur-fx-xfast, 0.12s) var(--ease-fx, ease);
+}
+.widget-template-row-btn:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.widget-template-row-btn.danger:hover {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+[data-resize-handle] {
+  position: absolute;
+  z-index: 6;
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    opacity var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    box-shadow var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+  border-radius: var(--rad-4);
+  touch-action: none;
+  background: transparent;
+  opacity: 0;
+}
+[data-resize-handle]:hover {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+  opacity: 1;
+}
+
+.widget-card.editing [data-resize-handle] {
+  background: transparent;
+  opacity: 0;
+}
+.widget-card.editing [data-resize-handle="nw"],
+.widget-card.editing [data-resize-handle="ne"],
+.widget-card.editing [data-resize-handle="sw"],
+.widget-card.editing [data-resize-handle="se"] {
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+  opacity: 0.9;
+  border-radius: var(--rad-3);
+}
+.widget-card.editing [data-resize-handle]:hover {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  opacity: 1;
+}
+
+/* Q-25（第四轮审查修复）：已删除 .widget-edit-toggle 编辑模式切换按钮全族
+   （基础/hover/active/:active 及 game-covered 复合成员）——编辑入口已由
+   工具栏承接，全语料 0 引用（含 game-covered 侧只保留 .widget-card 半边）。
+   复核追加（Q-26a 门禁）：相邻的 .widget-settings-toggle 设置按钮全族
+   （基础/hover/:active）同为 0 引用，一并删除。 */
+
+.widget-gallery-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal-scrim);
+  /* 遮罩浓度对齐命令面板（.cmd-palette-backdrop）。不再叠加 backdrop 模糊：
+     面板本体已挂 32px 主玻璃，全屏 overlay 再叠 blur 是双层 backdrop 嵌套，
+     2px 的观感差异远小于全屏合成层的常驻代价。 */
+  background: var(--scrim);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 30px;
+  animation: wg-overlay-in var(--dur-fx, 0.2s) var(--ease-out) both;
+}
+@keyframes wg-overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.widget-gallery-overlay.is-closing {
+  animation: wg-overlay-out var(--dur-fx, 0.2s) var(--ease-in) forwards;
+  pointer-events: none;
+}
+.widget-gallery-overlay.is-closing .widget-gallery-panel {
+  animation: wg-panel-out var(--dur-fx, 0.2s) var(--ease-in) forwards;
+}
+@keyframes wg-overlay-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes wg-panel-out {
+  to {
+    opacity: 0;
+    transform: scale(0.94) translateY(10px);
+  }
+}
+.widget-gallery-panel {
+  /* 预览双栏改单列后收窄到设置页内容栏的比例（.tm-gallery 两列卡片宽）。 */
+  width: min(880px, 100%);
+  max-height: 86vh;
+  border-radius: var(--radius-lg);
+  background: var(--paper-solid);
+  border: 1px solid var(--line);
+  box-shadow:
+    inset 0 0.5px 0 0 color-mix(in srgb, var(--ink) 7%, transparent),
+    inset 0 0 0 0.5px color-mix(in srgb, var(--ink) 3%, transparent),
+    var(--shadow);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(180%);
+  backdrop-filter: blur(var(--glass-blur)) saturate(180%);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  /* ≥300px 的大模态按契约用软弹（--ease-spring 过冲 ~15%，1080px 面板上
+     是数十像素的边缘晃动，「开一下弹一下」；对照 widget-picker-panel 用软弹）。 */
+  animation: wg-panel-in var(--anim-dur, 0.25s) var(--ease-spring-soft) both;
+}
+@keyframes wg-panel-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94) translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ══ 添加小组件（桌面图库 · 与设置页「添加小组件」同一形式） ══
+   视觉对齐 settings.css 的 .tm-gallery-*：细边返回钮 + 胶囊搜索 + 带计数的
+   分类芯片 + 分类分节的两列圆形图标卡片。与设置页的两处刻意差异：
+   ① 卡片一律不动 transform（面板 backdrop-filter + 透明窗口下，子元素常驻
+     transform 会触发合成层重建导致卡片消失，见 WidgetGallery.tsx A4 注释），
+     悬停浮起感用阴影表达，操作钮浮现只走透明度（设置页的 scale 弹出在这
+     不安全）；
+   ② 卡片多一枚悬停浮现的「入岛」圆钮（灵动岛入口收编自旧预览面板）。 */
+.widget-gallery-topbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 16px 0;
+  flex-shrink: 0;
+}
+/* 返回钮 = 设置页 .tm-btn-secondary 同款（细边次级）。 */
+.widget-gallery-back {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 18px;
+  font-size: var(--fs-13);
+  font-family: inherit;
+  color: var(--ink);
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ctl);
+  cursor: pointer;
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    box-shadow var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-spring);
+}
+.widget-gallery-back:hover {
+  background: var(--surface-hover);
+  border-color: var(--line-strong);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+}
+.widget-gallery-back:active {
+  transform: scale(0.98);
+}
+.widget-gallery-search {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  padding: 8px 14px;
+  color: var(--muted-2);
+  transition: border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.widget-gallery-search:focus-within {
+  border-color: var(--accent);
+}
+.widget-gallery-search input {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  outline: none;
+  font-size: var(--fs-13);
+  font-family: inherit;
+}
+.widget-gallery-close {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--radius-ctl);
+  background: var(--surface-soft);
+  color: var(--muted);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    transform var(--dur-fx-xfast, 0.12s) var(--ease-out);
+}
+.widget-gallery-close:hover {
+  color: var(--ink);
+  background: var(--surface-hover);
+}
+.widget-gallery-close:active {
+  transform: scale(0.94);
+}
+/* 分类芯片（全部 / 专注 / 工具 / 系统 / 在线）：计数徽章随芯片同色，
+   参数重写设置页 .tm-gallery-chip。 */
+.widget-gallery-chips {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 12px 16px 14px;
+  flex-shrink: 0;
+}
+.widget-gallery-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: none;
+  font-size: var(--fs-12-5);
+  font-family: inherit;
+  color: var(--muted-3);
+  cursor: pointer;
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.widget-gallery-chip:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+.widget-gallery-chip.active {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: transparent;
+  color: var(--accent);
+  font-weight: 500;
+}
+.widget-gallery-chip-count {
+  font-family: var(--font-label);
+  font-size: var(--fs-10);
+  color: var(--muted-2);
+  /* chip 选中时计数徽标变 accent 走过渡（子元素自持，同设置页）。 */
+  transition: color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.widget-gallery-chip.active .widget-gallery-chip-count {
+  color: var(--accent);
+}
+/* 滚动容器：「全部」时分节（节标题 + 两列网格），选具体分类时平铺。
+   入场只做透明度（key=cat 换分类重放；transform 见区块头注释①）。 */
+.widget-gallery-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 16px 16px;
+  animation: wg-page-in var(--dur-fx-slow, 0.3s) var(--ease-out);
+}
+@keyframes wg-page-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.widget-gallery-cat {
+  margin-bottom: 18px;
+}
+.widget-gallery-cat:last-child {
+  margin-bottom: 4px;
+}
+.widget-gallery-cat-label {
+  font-size: var(--fs-11);
+  font-weight: 600;
+  color: var(--muted-2);
+  letter-spacing: 0.04em;
+  margin-bottom: 10px;
+}
+.widget-gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-content: start;
+}
+/* 卡片参数重写设置页 .tm-gallery-card（圆角 14 / 软底 / 圆形图标芯片 +
+   名称与一行描述），悬停浮现操作钮。 */
+.widget-gallery-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 64px;
+  padding: 13px 16px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-radius: var(--rad-14);
+  color: var(--muted-3);
+  cursor: pointer;
+  text-align: left;
+  transition:
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    box-shadow var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-radius var(--dur-fx, 0.2s) var(--ease-spring),
+    opacity var(--dur-fx-fast, 0.15s) var(--ease-fx);
+}
+.widget-gallery-card:hover {
+  background: var(--surface-hover);
+  border-color: var(--line-strong);
+  /* 不位移（注释①），浮起感全靠阴影（设置页同款投影）。 */
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.22);
+}
+.widget-gallery-card:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+}
+.widget-gallery-card.just-added {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+/* 圆形图标芯片：--h 未设（图库不按类型配色）即主题主色，与设置页同款
+   悬停满填充（feature-animations.css 对两族卡片共用该悬停规则）。 */
+.widget-gallery-card-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--h, var(--accent)) 16%, transparent);
+  color: var(--h, var(--accent));
+  transition:
+    background var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.widget-gallery-card-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.widget-gallery-card-name {
+  font-size: var(--fs-13-5);
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.widget-gallery-card-desc {
+  font-size: var(--fs-11-5);
+  line-height: 1.4;
+  color: var(--muted-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 悬停浮现的圆钮：右侧「+」添加入画布（添加后短暂变 ✓）；左侧「岛」把
+   类型加入灵动岛。只走透明度（注释①）；隐藏态 pointer-events 关掉，
+   键盘聚焦时强制显形。 */
+.widget-gallery-card-add,
+.widget-gallery-card-dock {
+  position: absolute;
+  top: 8px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.widget-gallery-card-add {
+  right: 8px;
+  background: var(--h, var(--accent));
+  color: var(--h-ink, var(--btn-fg));
+}
+.widget-gallery-card-dock {
+  right: 36px;
+  background: var(--paper-solid);
+  border: 1px solid var(--line-strong);
+  color: var(--muted-2);
+  cursor: pointer;
+  padding: 0;
+  /* hover/disabled 的颜色与边框随过渡渐变（首个基类只过渡 opacity）。 */
+  transition:
+    opacity var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    border-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease),
+    background-color var(--dur-fx-fast, 0.15s) var(--ease-fx, ease);
+}
+.widget-gallery-card-dock:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+/* 已在灵动岛：禁用态（灰显，title 说明）。 */
+.widget-gallery-card-dock:disabled {
+  cursor: default;
+  color: var(--muted-3);
+  border-color: var(--line);
+  background: var(--surface-soft);
+}
+.widget-gallery-card-dock:disabled:hover {
+  border-color: var(--line);
+  color: var(--muted-3);
+}
+.widget-gallery-card:hover .widget-gallery-card-add,
+.widget-gallery-card:hover .widget-gallery-card-dock,
+.widget-gallery-card.just-added .widget-gallery-card-add,
+.widget-gallery-card-dock:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+/* [POLISH] A4 按压几何（无 transform 版）：按住的卡片外圆角张大到 --radius-lg、
+   底色加深（「被压扁」的形变感）；同网格其余卡片圆角收到 --rad-8 并降到
+   .85 透明（邻块吸收）。类名由 WidgetGallery.tsx 的 pointer 事件驱动。 */
+.widget-gallery-card.is-pressed {
+  border-radius: var(--radius-lg);
+  background: var(--surface-active, var(--surface-hover));
+  border-color: var(--accent);
+}
+.widget-gallery-grid.absorb .widget-gallery-card:not(.is-pressed) {
+  border-radius: var(--rad-8);
+  opacity: 0.85;
+}
+/* .widget-gallery-empty 的外观由 panels.css 的空态组统一给出（本文件加载更早，
+   此前的 padding/color/font-size 全是死声明，R4 切片时由 CS-5 对账发现）。 */
